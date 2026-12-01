@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>Matrix Pemakaian Sparepart - {{ $tahun }}</title>
+    <title>Pemakaian Sparepart per Bulan - {{ $tahun }}</title>
     <style>
         * {
             margin: 0;
@@ -13,35 +13,27 @@
 
         body {
             font-family: Arial, sans-serif;
-            font-size: 9px;
+            font-size: 12px;
+            color: #000;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
         }
 
         .page {
             width: 297mm;
             min-height: 210mm;
-            padding: 10mm 8mm;
+            padding: 10mm;
             margin: 0 auto;
         }
 
-        .header {
-            margin-bottom: 12px;
+        h2 {
+            font-size: 18px;
         }
 
-        .header h2 {
-            font-size: 14px;
-            font-weight: bold;
-            text-transform: uppercase;
-        }
-
-        .header p {
-            margin-top: 3px;
-            font-size: 10px;
-        }
-
-        hr {
-            border: none;
-            border-top: 1.5px solid #333;
-            margin: 8px 0 12px;
+        .info {
+            margin: 4px 0 12px;
+            font-size: 11px;
+            color: #444;
         }
 
         table {
@@ -49,42 +41,64 @@
             border-collapse: collapse;
         }
 
-        th {
-            border: 1px solid #333;
-            padding: 3px 4px;
-            background: #d0d0d0;
-            font-weight: bold;
-            text-align: center;
-        }
-
+        th,
         td {
-            border: 1px solid #333;
-            padding: 3px 4px;
+            border: 1px solid #000;
+            padding: 6px 4px;
             text-align: center;
         }
 
-        td.nama {
-            text-align: left;
+        th {
+            background: #e5e5e5;
         }
 
-        tr:nth-child(even) {
-            background: #f5f5f5;
+        td.nama,
+        th.nama {
+            text-align: left;
+            padding-left: 8px;
+        }
+
+        td.merah {
+            background: #ff3b3b;
+            color: #fff;
+            font-weight: bold;
+        }
+
+        td.total {
+            font-weight: bold;
         }
 
         tfoot td {
             font-weight: bold;
-            background: #e0e0e0;
+            background: #e5e5e5;
         }
 
-        .total-col {
-            background: #fef3c7;
-            font-weight: bold;
+        thead {
+            display: table-header-group;
+        }
+
+        tr {
+            page-break-inside: avoid;
+        }
+
+        .ket {
+            margin-top: 10px;
+            font-size: 11px;
+        }
+
+        .ket .kotak {
+            display: inline-block;
+            width: 14px;
+            height: 10px;
+            background: #ff3b3b;
+            vertical-align: middle;
+            margin-right: 4px;
         }
 
         .no-print {
             width: 297mm;
-            margin: 10px auto;
-            padding: 10px 8mm;
+            margin: 10px auto 0;
+            padding: 0 10mm;
         }
 
         @media print {
@@ -109,29 +123,26 @@
     <div class="no-print">
         <button onclick="window.print()"
             style="padding:7px 18px; background:#2563eb; color:#fff; border:none; border-radius:4px; cursor:pointer;">
-            🖨️ Print
+            Cetak
         </button>
         <button onclick="window.close()"
             style="padding:7px 18px; background:#6b7280; color:#fff; border:none; border-radius:4px; cursor:pointer; margin-left:8px;">
-            ✕ Tutup
+            Tutup
         </button>
     </div>
 
     <div class="page">
-        <div class="header">
-            <h2>Matrix Pemakaian Sparepart ke Customer per Bulan — Tahun {{ $tahun }}</h2>
-            <p>Dicetak: {{ \Carbon\Carbon::now()->isoFormat('D MMMM YYYY, HH:mm') }} WIB</p>
-        </div>
-        <hr>
+        <h2>Pemakaian Sparepart per Bulan - Tahun {{ $tahun }}</h2>
+        <div class="info">Dicetak: {{ \Carbon\Carbon::now()->isoFormat('D MMMM YYYY, HH:mm') }} WIB</div>
 
         <table>
             <thead>
                 <tr>
-                    <th style="width:160px; text-align:left;">Nama Sparepart</th>
+                    <th class="nama">Nama Sparepart</th>
                     @foreach ($bulanLabel as $label)
-                        <th style="width:40px;">{{ $label }}</th>
+                        <th style="width:42px;">{{ $label }}</th>
                     @endforeach
-                    <th class="total-col" style="width:50px;">Total</th>
+                    <th style="width:55px;">Total</th>
                 </tr>
             </thead>
             <tbody>
@@ -139,26 +150,29 @@
                     <tr>
                         <td class="nama">{{ $row['sparepart']->nama_sparepart }}</td>
                         @foreach (range(1, 12) as $bulan)
-                            <td>{{ $row['bulanan'][$bulan] ?: '-' }}</td>
+                            @php $nilai = $row['bulanan'][$bulan] ?? 0; @endphp
+                            <td class="{{ $nilai > 7 ? 'merah' : '' }}">{{ $nilai ?: '-' }}</td>
                         @endforeach
-                        <td class="total-col">{{ $row['total'] }}</td>
+                        <td class="total">{{ $row['total'] }}</td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="14" style="padding:20px; color:#888;">Tidak ada data.</td>
+                        <td colspan="14" style="padding:20px;">Tidak ada data.</td>
                     </tr>
                 @endforelse
             </tbody>
             <tfoot>
                 <tr>
-                    <td>TOTAL SEMUA PART</td>
+                    <td class="nama">TOTAL</td>
                     @foreach (range(1, 12) as $bulan)
                         <td>{{ $totalPerBulan[$bulan] }}</td>
                     @endforeach
-                    <td class="total-col">{{ array_sum($totalPerBulan) }}</td>
+                    <td>{{ array_sum($totalPerBulan) }}</td>
                 </tr>
             </tfoot>
         </table>
+
+        <div class="ket"><span class="kotak"></span> Merah = pemakaian lebih dari 7 dalam 1 bulan</div>
     </div>
 
 </body>

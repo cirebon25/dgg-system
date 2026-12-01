@@ -14,6 +14,7 @@ use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rules\Unique;
 
 class DeploymentResource extends Resource
 {
@@ -55,7 +56,10 @@ class DeploymentResource extends Resource
                             ->required()
                             ->searchable()
                             ->preload()
-                            ->unique(ignoreRecord: true),
+                            ->unique(
+                                ignoreRecord: true,
+                                modifyRuleUsing: fn(Unique $rule) => $rule->whereNull('deleted_at')
+                            ),
 
                         Forms\Components\Select::make('technician_id')
                             ->relationship('technician', 'nama_technician')

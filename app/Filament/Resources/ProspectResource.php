@@ -3,18 +3,17 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\ProspectResource\Pages;
+use App\Filament\Traits\HasRoleAccess;
 use App\Models\Prospect;
-use App\Models\ProspectVisit;
+use App\Models\TypeModel;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Filament\Notifications\Notification;
-use App\Filament\Traits\HasRoleAccess;
 use Illuminate\Database\Eloquent\Builder;
-use App\Models\TypeModel;
 
 class ProspectResource extends Resource
 {
@@ -59,50 +58,111 @@ class ProspectResource extends Resource
         ];
     }
 
+    /**
+     * Normalisasi nama untuk perbandingan: buang spasi di ujung,
+     * ubah spasi ganda menjadi satu, dan samakan huruf kecil.
+     */
+    protected static function normalisasiNama(string $nama): string
+    {
+        return mb_strtolower(preg_replace('/\s+/u', ' ', trim($nama)));
+    }
+
+    /**
+     * Cari perusahaan yang namanya sama setelah dinormalisasi.
+     * Dipakai bersama oleh validasi, pembuatan data baru, dan autofill.
+     */
+    protected static function cariDuplikat(string $nama, ?int $abaikanId = null): ?Prospect
+    {
+        $normal = static::normalisasiNama($nama);
+
+        return Prospect::query()
+            ->whereRaw("LOWER(TRIM(REPLACE(nama_perusahaan, '  ', ' '))) = ?", [$normal])
+            ->when($abaikanId, fn(Builder $q) => $q->whereKeyNot($abaikanId))
+            ->with(['visits.marketing'])
+            ->first();
+    }
+
+    /**
+     * Hasil pencarian nama perusahaan untuk dropdown (dibatasi agar ringan).
+     */
+    protected static function cariNamaPerusahaan(?string $search): array
+    {
+        return Prospect::query()
+            ->when(filled($search), fn(Builder $q) => $q->where('nama_perusahaan', 'like', '%' . $search . '%'))
+            ->select('nama_perusahaan')
+            ->distinct()
+            ->orderBy('nama_perusahaan')
+            ->limit(50)
+            ->pluck('nama_perusahaan', 'nama_perusahaan')
+            ->all();
+    }
+
     public static function form(Form $form): Form
     {
         return $form
             ->schema([
                 Forms\Components\Section::make('Informasi Perusahaan')
                     ->schema([
-                        Forms\Components\TextInput::make('nama_perusahaan')
+                        Forms\Components\Select::make('nama_perusahaan')
                             ->label('Nama Perusahaan')
                             ->required()
-                            ->datalist(
-                                Prospect::query()->pluck('nama_perusahaan', 'nama_perusahaan')->toArray()
-                            )
-                            ->live(debounce: 500)
-                            ->afterStateUpdated(function ($state, $set, $get, $record) {
-                                if (!$state) return;
-
-                                // Cari data perusahaan yang mirip atau sama di database
-                                $existing = Prospect::where('nama_perusahaan', $state)
-                                    ->when($record, fn($q) => $q->where('id', '!=', $record->id))
-                                    ->with(['visits.marketing'])
-                                    ->first();
+                            ->searchable()
+                            ->native(false)
+                            ->getSearchResultsUsing(fn(string $search): array => static::cariNamaPerusahaan($search))
+                            ->getOptionLabelUsing(fn(?string $value): ?string => $value)
+                            ->placeholder('Cari atau tambah perusahaan')
+                            ->noSearchResultsMessage('Perusahaan belum ada. Gunakan tombol tambah.')
+                            ->createOptionForm([
+                                Forms\Components\TextInput::make('nama_perusahaan')
+                                    ->label('Nama Perusahaan Baru')
+                                    ->required()
+                                    ->maxLength(150),
+                            ])
+                            ->createOptionUsing(function (array $data): string {
+                                $nama = trim((string) $data['nama_perusahaan']);
+                                $existing = static::cariDuplikat($nama);
 
                                 if ($existing) {
-                                    // Autofill otomatis data yang sudah ada
-                                    $set('kota', $existing->kota);
-                                    $set('alamat', $existing->alamat);
-                                    $set('pic_nama', $existing->pic_nama);
-                                    $set('pic_jabatan', $existing->pic_jabatan);
-                                    $set('pic_telp', $existing->pic_telp);
-                                    $set('status', $existing->status);
+                                    Notification::make()
+                                        ->title('Perusahaan sudah ada, data lama dipakai.')
+                                        ->warning()
+                                        ->send();
 
-                                    // Tampilkan notifikasi histori kunjungan jika ada
-                                    if ($existing->visits->isNotEmpty()) {
-                                        $histori = $existing->visits->map(function ($v) {
-                                            return "{$v->marketing?->nama_marketing} ({$v->tanggal_kunjungan?->format('d/m/Y')}) — {$v->hasil_kunjungan}";
-                                        })->implode(' | ');
+                                    return $existing->nama_perusahaan;
+                                }
 
-                                        Notification::make()
-                                            ->title('⚠️ Perusahaan sudah terdaftar & di-autofill!')
-                                            ->body("Histori kunjungan sebelumnya: {$histori}")
-                                            ->warning()
-                                            ->persistent()
-                                            ->send();
-                                    }
+                                return $nama;
+                            })
+                            ->live()
+                            ->afterStateUpdated(function ($state, $set, ?Prospect $record) {
+                                if (blank($state)) {
+                                    return;
+                                }
+
+                                $existing = static::cariDuplikat((string) $state, $record?->getKey());
+
+                                if (! $existing) {
+                                    return;
+                                }
+
+                                $set('kota', $existing->kota);
+                                $set('alamat', $existing->alamat);
+                                $set('pic_nama', $existing->pic_nama);
+                                $set('pic_jabatan', $existing->pic_jabatan);
+                                $set('pic_telp', $existing->pic_telp);
+                                $set('status', $existing->status);
+
+                                if ($existing->visits->isNotEmpty()) {
+                                    $histori = $existing->visits->map(function ($v) {
+                                        return "{$v->marketing?->nama_marketing} ({$v->tanggal_kunjungan?->format('d/m/Y')}) — {$v->hasil_kunjungan}";
+                                    })->implode(' | ');
+
+                                    Notification::make()
+                                        ->title('⚠️ Perusahaan sudah terdaftar & di-autofill!')
+                                        ->body("Histori kunjungan sebelumnya: {$histori}")
+                                        ->warning()
+                                        ->persistent()
+                                        ->send();
                                 }
                             }),
 
@@ -167,7 +227,7 @@ class ProspectResource extends Resource
                                         ->pluck('nama_tipe', 'nama_tipe')
                                         ->toArray())
                                     ->searchable()
-                                    ->getOptionLabelUsing(fn($value) => $value) // data lama yang tidak ada di daftar tetap tampil
+                                    ->getOptionLabelUsing(fn($value) => $value)
                                     ->createOptionForm([
                                         Forms\Components\TextInput::make('nama_tipe')
                                             ->label('Nama Tipe')
@@ -180,10 +240,10 @@ class ProspectResource extends Resource
                                 Forms\Components\Select::make('hasil_kunjungan')
                                     ->label('Hasil Kunjungan')
                                     ->options([
-                                        'Interest'   => 'Kunjungan awal',
-                                        'Follow Up'  => 'Follow Up',
-                                        'Closing'    => 'Closing',
-                                        'Gagal'      => 'Gagal',
+                                        'Interest'  => 'Kunjungan awal',
+                                        'Follow Up' => 'Follow Up',
+                                        'Closing'   => 'Closing',
+                                        'Gagal'     => 'Gagal',
                                     ])
                                     ->default('Follow Up')
                                     ->required()
