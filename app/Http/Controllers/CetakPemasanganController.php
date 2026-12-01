@@ -25,11 +25,15 @@ class CetakPemasanganController extends Controller
         // Filter berdasarkan tanggal_instal (sama dengan "Tgl Pasang" di resource)
         $data = Deployment::with(['machine', 'customer', 'technician'])
             ->whereBetween('tanggal_instal', [$awal->toDateString(), $akhir->toDateString()])
-            // Exclude mesin pengganti (new_machine_id di machine_replacements)
-            ->whereNotIn('machine_id', function ($query) {
-                $query->select('new_machine_id')
+            // Exclude hanya deployment hasil rolling (mesin pengganti),
+            // yaitu deployment yang tanggal pasangnya sama dengan tanggal rolling.
+            // Pemasangan baru dari mesin yang pernah jadi mesin pengganti tetap tampil.
+            ->whereNotExists(function ($query) {
+                $query->select(DB::raw(1))
                     ->from('machine_replacements')
-                    ->whereNotNull('new_machine_id');
+                    ->whereColumn('machine_replacements.new_machine_id', 'deployments.machine_id')
+                    ->whereColumn('machine_replacements.customer_id', 'deployments.customer_id')
+                    ->whereColumn('machine_replacements.tanggal', 'deployments.tanggal_instal');
             })
             ->orderBy('tanggal_instal', 'asc')
             ->orderBy('id', 'asc')

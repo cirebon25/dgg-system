@@ -60,8 +60,9 @@ class PusatCetak extends Page
                     [
                         'label'     => 'Rekap Pengeluaran',
                         'desc'      => 'Gabungan service log + deployment',
-                        'route'     => 'cetak.rekap-sparepart',
+                        'route'     => 'sparepart.report.outflow',
                         'icon'      => 'heroicon-o-clipboard-document-list',
+                        'filter'    => true,
                         'highlight' => true
                     ],
                     [

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\Sparepart;
 use App\Models\SparepartEntry;
 use App\Models\Technician;
 use App\Models\TechnicianStockHistory;
@@ -55,9 +56,11 @@ class SparepartHistory extends Page
 
     private const URUTAN_KATEGORI = ['PINJAM', 'PAKAI', 'DEPLOY', 'RETUR', 'MASUK', 'ROLLING'];
 
+    /** Bulan "01".."12", atau '' untuk Semua Bulan. */
     public string $month;
     public string $year;
     public ?int $technician_id = null;
+    public ?int $sparepart_id = null;
     public int $displayLimit = self::PER_PAGE;
     public string $groupBy = 'tanggal';
 
@@ -69,6 +72,7 @@ class SparepartHistory extends Page
         $this->month = Carbon::now()->format('m');
         $this->year = Carbon::now()->format('Y');
         $this->technician_id = null;
+        $this->sparepart_id = null;
         $this->fetchData();
     }
 
@@ -84,6 +88,16 @@ class SparepartHistory extends Page
 
     public function updatedTechnicianId(): void
     {
+        $this->resetAndRefresh();
+    }
+
+    public function updatedSparepartId(): void
+    {
+        // Select kosong ("Semua Sparepart") dikirim sebagai '' -> jadikan null
+        if ($this->sparepart_id === 0) {
+            $this->sparepart_id = null;
+        }
+
         $this->resetAndRefresh();
     }
 
@@ -122,7 +136,10 @@ class SparepartHistory extends Page
 
     public function fetchData(): void
     {
-        $m = max(1, min(12, (int) $this->month));
+        // Bulan kosong = Semua Bulan (dalam tahun terpilih)
+        $m = ($this->month === '' || $this->month === null)
+            ? null
+            : max(1, min(12, (int) $this->month));
         $y = max(2020, min((int) Carbon::now()->format('Y') + 1, (int) $this->year));
 
         $validTechnicianIds = Technician::pluck('id')->all();
@@ -130,11 +147,30 @@ class SparepartHistory extends Page
             ? $this->technician_id
             : null;
 
+        $partId = ($this->sparepart_id && Sparepart::whereKey($this->sparepart_id)->exists())
+            ? $this->sparepart_id
+            : null;
+
+        // Filter periode: tahun selalu dipakai, bulan hanya jika dipilih.
+        $periode = function ($query, string $kolom) use ($m, $y) {
+            $query->whereYear($kolom, $y);
+
+            if ($m) {
+                $query->whereMonth($kolom, $m);
+            }
+
+            return $query;
+        };
+
         // 1. MASUK — Stok masuk dari supplier / cabang lain
-        $masuk = SparepartEntry::with('sparepart')
-            ->whereMonth('created_at', $m)
-            ->whereYear('created_at', $y)
-            ->get()
+        $masukQuery = SparepartEntry::with('sparepart');
+        $periode($masukQuery, 'created_at');
+
+        if ($partId) {
+            $masukQuery->where('sparepart_id', $partId);
+        }
+
+        $masuk = $masukQuery->get()
             ->map(fn($item) => (object) [
                 'tipe'         => 'MASUK',
                 'tanggal'      => $item->created_at,
@@ -146,12 +182,14 @@ class SparepartHistory extends Page
 
         // 2. PINJAM — Gudang → Teknisi (masih aset perusahaan, belum terpakai)
         $pinjamQuery = TechnicianStockHistory::with(['sparepart', 'technician'])
-            ->whereMonth('created_at', $m)
-            ->whereYear('created_at', $y)
             ->where('masuk', '>', 0);
+        $periode($pinjamQuery, 'created_at');
 
         if ($techId) {
             $pinjamQuery->where('technician_id', $techId);
+        }
+        if ($partId) {
+            $pinjamQuery->where('sparepart_id', $partId);
         }
 
         $pinjam = $pinjamQuery->get()
@@ -167,12 +205,14 @@ class SparepartHistory extends Page
         // 3. RETUR — dari tabel part_returns (sumber otoritatif untuk kejadian retur)
         $returQuery = DB::table('part_returns as pr')
             ->join('spareparts as sp', 'sp.id', '=', 'pr.sparepart_id')
-            ->join('technicians as t', 't.id', '=', 'pr.technician_id')
-            ->whereMonth('pr.created_at', $m)
-            ->whereYear('pr.created_at', $y);
+            ->join('technicians as t', 't.id', '=', 'pr.technician_id');
+        $periode($returQuery, 'pr.created_at');
 
         if ($techId) {
             $returQuery->where('pr.technician_id', $techId);
+        }
+        if ($partId) {
+            $returQuery->where('pr.sparepart_id', $partId);
         }
 
         $returRaw = $returQuery->select(
@@ -206,12 +246,14 @@ class SparepartHistory extends Page
 
         // 4. KELUAR DARI STOK TEKNISI — bisa berarti PAKAI (servis) ATAU RETUR ke gudang.
         $keluarTeknisiQuery = TechnicianStockHistory::with(['sparepart', 'technician'])
-            ->whereMonth('created_at', $m)
-            ->whereYear('created_at', $y)
             ->where('keluar', '>', 0);
+        $periode($keluarTeknisiQuery, 'created_at');
 
         if ($techId) {
             $keluarTeknisiQuery->where('technician_id', $techId);
+        }
+        if ($partId) {
+            $keluarTeknisiQuery->where('sparepart_id', $partId);
         }
 
         $keluarTeknisiRaw = $keluarTeknisiQuery->get();
@@ -259,12 +301,14 @@ class SparepartHistory extends Page
             ->join('spareparts as sp', 'sp.id', '=', 'ds.sparepart_id')
             ->join('customers as c', 'c.id', '=', 'd.customer_id')
             ->leftJoin('technicians as t', 't.id', '=', 'd.technician_id')
-            ->whereMonth('ds.created_at', $m)
-            ->whereYear('ds.created_at', $y)
             ->whereNull('d.deleted_at');
+        $periode($deployQuery, 'ds.created_at');
 
         if ($techId) {
             $deployQuery->where('d.technician_id', $techId);
+        }
+        if ($partId) {
+            $deployQuery->where('ds.sparepart_id', $partId);
         }
 
         $deploy = $deployQuery->select(
@@ -285,35 +329,40 @@ class SparepartHistory extends Page
                 'keterangan'   => 'Terpasang di mesin milik: ' . $item->nama_customer,
             ]);
 
-        // 6. ROLLING — Event ganti mesin (informasi saja, tidak memengaruhi stok part)
-        $rollingQuery = DB::table('machine_replacements as mr')
-            ->join('customers as c', 'c.id', '=', 'mr.customer_id')
-            ->join('machines as m_old', 'm_old.id', '=', 'mr.old_machine_id')
-            ->join('machines as m_new', 'm_new.id', '=', 'mr.new_machine_id')
-            ->leftJoin('technicians as t', 't.id', '=', 'mr.technician_id')
-            ->whereMonth('mr.tanggal', $m)
-            ->whereYear('mr.tanggal', $y);
+        // 6. ROLLING — Event ganti mesin (informasi saja, tidak memengaruhi stok part).
+        // Tidak terkait sparepart, jadi dikosongkan saat filter sparepart aktif.
+        if ($partId) {
+            $rolling = collect();
+        } else {
+            $rollingQuery = DB::table('machine_replacements as mr')
+                ->join('customers as c', 'c.id', '=', 'mr.customer_id')
+                ->join('machines as m_old', 'm_old.id', '=', 'mr.old_machine_id')
+                ->join('machines as m_new', 'm_new.id', '=', 'mr.new_machine_id')
+                ->leftJoin('technicians as t', 't.id', '=', 'mr.technician_id');
+            $periode($rollingQuery, 'mr.tanggal');
 
-        if ($techId) {
-            $rollingQuery->where('mr.technician_id', $techId);
+            if ($techId) {
+                $rollingQuery->where('mr.technician_id', $techId);
+            }
+
+            $rolling = $rollingQuery->select(
+                'mr.tanggal',
+                'c.nama_customer',
+                'm_old.serial_number as sn_lama',
+                'm_new.serial_number as sn_baru',
+                't.nama_technician'
+            )
+                ->get()
+                ->map(fn($item) => (object) [
+                    'tipe'         => 'ROLLING',
+                    'tanggal'      => $item->tanggal,
+                    'jumlah'       => 0,
+                    'part'         => '-',
+                    'nama_teknisi' => $item->nama_technician ?? '-',
+                    'keterangan'   => "Ganti mesin {$item->sn_lama} → {$item->sn_baru} milik {$item->nama_customer}",
+                ]);
         }
 
-        $rolling = $rollingQuery->select(
-            'mr.tanggal',
-            'c.nama_customer',
-            'm_old.serial_number as sn_lama',
-            'm_new.serial_number as sn_baru',
-            't.nama_technician'
-        )
-            ->get()
-            ->map(fn($item) => (object) [
-                'tipe'         => 'ROLLING',
-                'tanggal'      => $item->tanggal,
-                'jumlah'       => 0,
-                'part'         => '-',
-                'nama_teknisi' => $item->nama_technician ?? '-',
-                'keterangan'   => "Ganti mesin {$item->sn_lama} → {$item->sn_baru} milik {$item->nama_customer}",
-            ]);
         $this->historyData = collect()
             ->concat($masuk)
             ->concat($pinjam)
@@ -391,6 +440,16 @@ class SparepartHistory extends Page
     public function getTechniciansProperty(): Collection
     {
         return Technician::orderBy('nama_technician')->pluck('nama_technician', 'id');
+    }
+
+    public function getSparepartsProperty(): Collection
+    {
+        return Sparepart::orderBy('nama_sparepart')->pluck('nama_sparepart', 'id');
+    }
+
+    public function getNamaBulanProperty(): array
+    {
+        return self::NAMA_BULAN;
     }
 
     public function typeMeta(string $tipe): array
