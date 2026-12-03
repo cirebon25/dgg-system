@@ -39,6 +39,7 @@ class PusatCetak extends Page
                         'desc'      => 'Riwayat tukar guling mesin',
                         'route'     => 'cetak.swap',
                         'icon'      => 'heroicon-o-arrow-path',
+                        'filter'    => true,
                         'highlight' => true
                     ],
                     [
