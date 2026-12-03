@@ -118,7 +118,7 @@ class PusatCetak extends Page
                         'icon'  => 'heroicon-o-table-cells'
                     ],
                     [
-                        'label' => 'Rincian Customer & Harga mesin',
+                        'label' => 'Pembagian Customer Per Teknisi',
                         'desc'  => 'Mesin per customer',
                         'route' => 'cetak.alokasi-customer',
                         'icon'  => 'heroicon-o-users'

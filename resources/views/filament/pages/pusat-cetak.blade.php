@@ -87,8 +87,23 @@
             width: 5.5rem;
         }
 
+        /* ---------- Dropdown bulan (terlihat di light & dark mode) ---------- */
+        .pc-period select {
+            color-scheme: light;
+        }
+
+        .dark .pc-period select {
+            color-scheme: dark;
+        }
+
         .pc-period select option {
-            color: #111;
+            background-color: #ffffff;
+            color: #111827;
+        }
+
+        .dark .pc-period select option {
+            background-color: #1f2937;
+            color: #f3f4f6;
         }
 
         /* ---------- Grup ---------- */
