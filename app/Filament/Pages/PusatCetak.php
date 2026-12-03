@@ -71,6 +71,7 @@ class PusatCetak extends Page
                         'desc'      => 'Rekap format melebar',
                         'route'     => 'rekap.horizontal',
                         'icon'      => 'heroicon-o-arrows-right-left',
+                        'filter'    => true,
                         'highlight' => true
                     ],
                     [
