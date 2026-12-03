@@ -149,6 +149,39 @@
             background: #ffff00;
         }
 
+        /* ===== Kolom keterangan yang bisa diketik ===== */
+        .ket-edit {
+            text-align: left;
+            white-space: pre-wrap;
+            word-break: break-word;
+            outline: none;
+            cursor: text;
+            min-height: 60px;
+        }
+
+        .ket-edit:hover {
+            background: #fffde7;
+        }
+
+        .ket-edit:focus {
+            background: #fff8c4;
+            box-shadow: inset 0 0 0 2px #005088;
+        }
+
+        .ket-edit:empty::before {
+            content: attr(data-placeholder);
+            color: #999;
+            font-style: italic;
+        }
+
+        .hint-edit {
+            background: #fff3cd;
+            border: 1px dashed #c9a400;
+            padding: 6px 10px;
+            margin-bottom: 12px;
+            font-size: 11px;
+        }
+
         @media print {
             body {
                 padding: 10px;
@@ -157,11 +190,30 @@
             .rayon-block {
                 page-break-inside: avoid;
             }
+
+            .hint-edit {
+                display: none;
+            }
+
+            .ket-edit:empty::before {
+                content: '';
+            }
+
+            .ket-edit:hover,
+            .ket-edit:focus {
+                background: transparent;
+                box-shadow: none;
+            }
         }
     </style>
 </head>
 
 <body>
+
+    <div class="hint-edit">
+        Klik kolom <b>KETERANGAN</b> untuk mengetik. Isi otomatis tersimpan di browser ini.
+        <button onclick="window.print()" style="margin-left:10px;padding:2px 10px;">Cetak</button>
+    </div>
 
     <div class="main-title">LAPORAN BULANAN KINERJA TEKNIK</div>
     <div class="sub-title">PT. DINAMIKA GLOBAL GEMILANG - CIREBON</div>
@@ -297,9 +349,9 @@
                     </div>
                     <div class="panel-right-body">
                         <div class="panel-rata">{{ $rataRata }}</div>
-                        <div class="panel-ket">
-
-                        </div>
+                        <div class="panel-ket ket-edit" contenteditable="true"
+                            data-key="ket-{{ $year }}-{{ $month }}-{{ \Illuminate\Support\Str::slug($namaRayon) }}"
+                            data-placeholder="Klik untuk mengetik keterangan..."></div>
                     </div>
                 </div>
 
@@ -309,10 +361,27 @@
 
         @php $groupNum++; @endphp
     @endforeach
+
     <script>
-        window.onload = function() {
-            window.print();
-        };
+        document.querySelectorAll('.ket-edit').forEach(function(el) {
+            var key = el.dataset.key;
+
+            // Muat isi yang pernah diketik
+            var saved = localStorage.getItem(key);
+            if (saved) el.innerText = saved;
+
+            // Simpan otomatis saat mengetik
+            el.addEventListener('input', function() {
+                localStorage.setItem(key, el.innerText);
+            });
+
+            // Paste sebagai teks biasa (tanpa format dari Word/web)
+            el.addEventListener('paste', function(e) {
+                e.preventDefault();
+                var text = (e.clipboardData || window.clipboardData).getData('text/plain');
+                document.execCommand('insertText', false, text);
+            });
+        });
     </script>
 </body>
 
