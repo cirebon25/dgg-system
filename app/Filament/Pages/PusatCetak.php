@@ -194,13 +194,14 @@ class PusatCetak extends Page
                 'warna' => '16 185 129', // hijau
                 'items' => [
                     [
-                        'label' => 'Tren Pemakaian',
-                        'desc'  => 'Ringkasan per rayon',
-                        'route' => 'cetak.rekap-rayon',
-                        'icon'  => 'heroicon-o-map'
+                        'label'  => 'Tren Pemakaian',
+                        'desc'   => 'Ringkasan per rayon',
+                        'route'  => 'cetak.rekap-rayon',
+                        'icon'   => 'heroicon-o-map',
+                        'filter' => true,
                     ],
                     [
-                        'label' => 'Service Rayon',
+                        'label' => 'Monitoring Pemakaian Counter',
                         'desc'  => 'Service per rayon',
                         'route' => 'cetak.service-rayon',
                         'icon'  => 'heroicon-o-wrench'

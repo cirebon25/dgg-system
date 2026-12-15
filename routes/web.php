@@ -37,6 +37,8 @@ use App\Http\Controllers\RincianHarianController;
 use App\Http\Controllers\ProspectLaporanController;
 use App\Http\Controllers\CetakKasMingguanController;
 use App\Http\Controllers\RekapMingguanController;
+use App\Http\Controllers\RataPemakaianPartController;
+
 
 /*
 |--------------------------------------------------------------------------
@@ -216,6 +218,10 @@ Route::get('/po-part/{id}/print', [PoPartController::class, 'print'])
 
 Route::get('/print/order-part/{orderPart}', [OrderPartPrintController::class, 'show'])
     ->name('print.order-part');
+
+// RATA RATA PEMAKAIAN PART
+Route::get('/cetak/rata-pemakaian-part', [RataPemakaianPartController::class, 'index'])
+    ->name('rata-pemakaian-part');
 
 /*
 |==========================================================================
@@ -426,3 +432,15 @@ Route::post('/custom/confirm-password', function (Request $request) {
 
     return redirect()->intended();
 })->middleware(['auth']);
+
+
+Route::get('/cek-deploy/{sn}', function ($sn) {
+    return [
+        'kolom' => \Illuminate\Support\Facades\Schema::getColumnListing('deployments'),
+        'data'  => \Illuminate\Support\Facades\DB::table('deployments')
+            ->join('machines', 'machines.id', '=', 'deployments.machine_id')
+            ->where('machines.serial_number', $sn)
+            ->select('deployments.*')
+            ->get(),
+    ];
+});

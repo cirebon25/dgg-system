@@ -152,6 +152,7 @@ class AccommodationClaimResource extends Resource
                                 ->label('Keterangan')
                                 ->options([
                                     'RM'        => 'RM',
+                                    'JK'        => 'JK',
                                     'RN'        => 'RN',
                                     'CM'        => 'CM',
                                     'RR'        => 'RR',

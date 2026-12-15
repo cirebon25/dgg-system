@@ -175,4 +175,156 @@ class PrintRekapSparepartController extends Controller
             ->with('month', $month)
             ->with('year', $year);
     }
+
+    public function pemakaianMatrix(Request $request)
+    {
+        $tahun = (int) $request->query('tahun', $request->query('year', date('Y')));
+
+        $bulanLabel = [
+            1 => 'Jan',
+            2 => 'Feb',
+            3 => 'Mar',
+            4 => 'Apr',
+            5 => 'Mei',
+            6 => 'Jun',
+            7 => 'Jul',
+            8 => 'Agu',
+            9 => 'Sep',
+            10 => 'Okt',
+            11 => 'Nov',
+            12 => 'Des',
+        ];
+
+        $namaPart = 'COALESCE(NULLIF(spareparts.nama_alias, ""), spareparts.nama_sparepart)';
+
+        // Kanal 1 — Service log
+        $kanal1 = DB::table('service_log_spareparts')
+            ->join('service_logs', 'service_logs.id', '=', 'service_log_spareparts.service_log_id')
+            ->join('spareparts', 'spareparts.id', '=', 'service_log_spareparts.sparepart_id')
+            ->whereYear('service_logs.tanggal', $tahun)
+            ->selectRaw("$namaPart as part, MONTH(service_logs.tanggal) as bulan, SUM(service_log_spareparts.jumlah) as total")
+            ->groupByRaw("$namaPart, MONTH(service_logs.tanggal)")
+            ->get();
+
+        // Kanal 2 — Deployment (pasang baru)
+        $kanal2 = DB::table('deployment_sparepart')
+            ->join('deployments', 'deployments.id', '=', 'deployment_sparepart.deployment_id')
+            ->join('spareparts', 'spareparts.id', '=', 'deployment_sparepart.sparepart_id')
+            ->whereYear('deployments.tanggal_instal', $tahun)
+            ->selectRaw("$namaPart as part, MONTH(deployments.tanggal_instal) as bulan, SUM(deployment_sparepart.jumlah) as total")
+            ->groupByRaw("$namaPart, MONTH(deployments.tanggal_instal)")
+            ->get();
+
+        // Kanal 3 — Pemakaian Part WS
+        $kanal3 = collect();
+        $wsHeaders = PartUsageHeader::query()
+            ->with('items.sparepart')
+            ->whereYear('tanggal', $tahun)
+            ->get();
+
+        foreach ($wsHeaders as $header) {
+            $bulan = (int) Carbon::parse($header->tanggal)->format('n');
+            foreach ($header->items as $item) {
+                $sp = $item->sparepart;
+                $kanal3->push((object) [
+                    'part'  => ($sp?->nama_alias ?: $sp?->nama_sparepart) ?? '-',
+                    'bulan' => $bulan,
+                    'total' => (int) ($item->jumlah ?? 0),
+                ]);
+            }
+        }
+
+        // Susun matrix: tiap baris = ['sparepart' => objek, 'bulanan' => [bulan => jumlah], 'total' => n]
+        $matrix = [];
+        $totalPerBulan = array_fill(1, 12, 0);
+
+        foreach ($kanal1->concat($kanal2)->concat($kanal3) as $r) {
+            $part  = $r->part ?: '-';
+            $bulan = (int) $r->bulan;
+            $jumlah = (int) $r->total;
+
+            if (!isset($matrix[$part])) {
+                $matrix[$part] = [
+                    'sparepart' => (object) ['nama_sparepart' => $part],
+                    'bulanan'   => array_fill(1, 12, 0),
+                    'total'     => 0,
+                ];
+            }
+
+            $matrix[$part]['bulanan'][$bulan] += $jumlah;
+            $matrix[$part]['total']           += $jumlah;
+            $totalPerBulan[$bulan]            += $jumlah;
+        }
+
+        ksort($matrix);
+        $matrix = array_values($matrix);
+
+        return view('reports.sparepart-pemakaian-matrix', [
+            'tahun'         => $tahun,
+            'bulanLabel'    => $bulanLabel,
+            'matrix'        => $matrix,
+            'totalPerBulan' => $totalPerBulan,
+        ]);
+    }
+    // sparepart traking bulanan
+    public function pemakaianBulanan(\Illuminate\Http\Request $request)
+    {
+        $bulan = $request->query('bulan', date('m'));
+        $tahun = $request->query('tahun', date('Y'));
+
+        // Hitung bulan & tahun sebelumnya
+        $tanggalIni = \Carbon\Carbon::createFromDate($tahun, $bulan, 1);
+        $bulanLalu  = $tanggalIni->copy()->subMonth()->month;
+        $tahunLalu  = $tanggalIni->copy()->subMonth()->year;
+
+        // Ambil semua sparepart beserta snapshot bulan ini & bulan lalu
+        $spareparts = \App\Models\Sparepart::all();
+
+        $snapshotBulanIni = \App\Models\SparepartStockSnapshot::where('bulan', $bulan)
+            ->where('tahun', $tahun)
+            ->get()
+            ->keyBy('sparepart_id');
+
+        $snapshotBulanLalu = \App\Models\SparepartStockSnapshot::where('bulan', $bulanLalu)
+            ->where('tahun', $tahunLalu)
+            ->get()
+            ->keyBy('sparepart_id');
+
+        $data = $spareparts->map(function ($sp) use ($snapshotBulanIni, $snapshotBulanLalu) {
+            $stokAwal  = $snapshotBulanLalu[$sp->id]->stok_akhir ?? null;
+            $stokAkhir = $snapshotBulanIni[$sp->id]->stok_akhir ?? $sp->stok; // fallback stok realtime kalau snapshot bulan ini belum ada
+
+            $pemakaian = ($stokAwal !== null) ? max(0, $stokAwal - $stokAkhir) : null;
+
+            return [
+                'sparepart'  => $sp,
+                'stok_awal'  => $stokAwal,
+                'stok_akhir' => $stokAkhir,
+                'pemakaian'  => $pemakaian,
+            ];
+        })->filter(fn($d) => $d['pemakaian'] !== null && $d['pemakaian'] > 0)
+            ->sortByDesc('pemakaian')
+            ->values();
+
+        $bulanNama = [
+            '01' => 'Januari',
+            '02' => 'Februari',
+            '03' => 'Maret',
+            '04' => 'April',
+            '05' => 'Mei',
+            '06' => 'Juni',
+            '07' => 'Juli',
+            '08' => 'Agustus',
+            '09' => 'September',
+            '10' => 'Oktober',
+            '11' => 'November',
+            '12' => 'Desember',
+        ];
+
+        return view('reports.sparepart-pemakaian-bulanan', [
+            'data'  => $data,
+            'bulan' => $bulanNama[str_pad($bulan, 2, '0', STR_PAD_LEFT)] ?? $bulan,
+            'tahun' => $tahun,
+        ]);
+    }
 }

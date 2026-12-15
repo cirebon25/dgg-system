@@ -18,11 +18,6 @@
     // Format selisih: +1.234 / ⚠ -50 / -
     $fmtSel = fn($v) => $v === null ? '-' : ($v < 0 ? '⚠ ' . $f($v) : '+' . $f($v));
 
-    // Statistik untuk mode 1 part
-    $selList = $gantiTampil->pluck('selisih_bw')->filter(fn($v) => $v !== null && $v >= 0)->values();
-    $hariList = $gantiTampil->pluck('hari')->filter(fn($v) => $v !== null)->values();
-    $maxSel = max(1, (float) ($selList->max() ?? 1));
-
     // ===== Grafik pemakaian per bulan =====
     // Baris kosong (tanpa kunjungan dan tanpa data) tidak ditampilkan di grafik.
     $barData = collect($deret)->reject(fn($r) => $r->kosong)->values();
@@ -439,13 +434,87 @@
         }
 
         .part-judul {
-            background: #dbe5f1;
-            border: 1px solid #8ea9c8;
-            border-bottom: 0;
-            padding: 6px 10px;
+            padding: 4px 0;
             font-size: 13px;
             font-weight: bold;
+            color: #000;
+            margin-top: 14px;
+            border-bottom: 2px solid #333;
+        }
+
+        /* Kotak ringkasan: 1 qty = berapa lembar */
+        .ringkas {
+            display: flex;
+            align-items: baseline;
+            gap: 16px;
+            padding: 6px 0;
+            margin: 0 0 4px;
+            border-bottom: 1px solid #ccc;
+        }
+
+        .ringkas .besar {
+            font-size: 16px;
+            font-weight: bold;
+            color: #000;
+        }
+
+        .ringkas .rinci {
+            font-size: 10px;
+            color: #333;
+        }
+
+        /* Tabel part: polos, hanya kolom Terpakai yang diberi warna */
+        table.data.part th {
+            background: #fff;
+            color: #000;
+            border: 0;
+            border-bottom: 1px solid #333;
+            padding: 6px 6px;
+        }
+
+        table.data.part th.sel {
+            background: #ddebf7;
             color: #1f4e79;
+            border-bottom: 1px solid #1f4e79;
+        }
+
+        table.data.part td {
+            padding: 6px 6px;
+            border-bottom: 1px solid #e3e3e3;
+        }
+
+        table.data td.perqty {
+            text-align: right;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        table.data td.perqty.pendek {
+            color: #888;
+            font-weight: normal;
+            font-style: italic;
+            font-size: 10px;
+        }
+
+        table.data td.pakai {
+            text-align: right;
+            font-weight: bold;
+            font-size: 12px;
+            color: #1f4e79;
+            background: #ddebf7;
+        }
+
+        table.data tr.berjalan td {
+            color: #777;
+        }
+
+        table.data tr.berjalan td.pakai {
+            background: #ddebf7;
+        }
+
+        table.data tr.berjalan td.sel-ket {
+            font-style: italic;
+            text-align: center;
         }
 
         table.data td.selisih {
@@ -493,6 +562,30 @@
             background: #deeaf6;
             font-weight: bold;
             border-top: 2px solid #2e75b6;
+        }
+
+        /* ===== Histori counter per tahun (halaman akhir) ===== */
+        table.data tr.cnt-deploy td {
+            background: #e2efda;
+            font-weight: bold;
+        }
+
+        table.data tr.cnt-ganti td {
+            background: #fde9d9;
+            font-weight: bold;
+            border-top: 2px solid #c55a11;
+        }
+
+        table.data tr.cnt-sub td {
+            background: #deeaf6;
+            font-weight: bold;
+            font-size: 10px;
+            border-top: 1px solid #2e75b6;
+        }
+
+        .hal-akhir {
+            page-break-before: always;
+            break-before: page;
         }
 
         /* Catatan & keterangan (browser-only) */
@@ -580,6 +673,11 @@
 
             table.data tr {
                 page-break-inside: avoid;
+            }
+
+            .part-judul,
+            .ringkas {
+                page-break-after: avoid;
             }
 
             thead {
@@ -837,13 +935,13 @@
         @endif
     </div>
 
-    {{-- ===== 3. RIWAYAT PENGGANTIAN PART (tabel biasa + filter Part) ===== --}}
+    {{-- ===== 3. RIWAYAT PENGGANTIAN PART (1 baris = 1 pemasangan sampai diganti lagi) ===== --}}
     <div class="sub">
         RIWAYAT PENGGANTIAN PART
         @if ($partDipilih)
             — {{ $partDipilih }}
         @endif
-        <small>(selisih = kenaikan counter sejak penggantian part yang sama sebelumnya)</small>
+        <small>(1 baris = 1 pemasangan, dihitung sampai part yang sama diganti lagi)</small>
     </div>
 
     {{-- Catatan bebas, disimpan di browser ini saja (localStorage) --}}
@@ -854,109 +952,134 @@
     </div>
 
     @php
-        // Semua Part: urut nama part lalu tanggal, supaya penggantian part yang sama berdekatan.
-        // 1 Part: urut tanggal.
-        $barisPart = $partDipilih
-            ? $gantiTampil
-            : $gantiTampil->sortBy(fn($r) => $r->part . '|' . $r->tanggal->format('Y-m-d'))->values();
-        $partSebelumnya = null;
+        $minHari = 7; // siklus lebih singkat dari ini tidak ikut rata-rata (biasanya tambah stok, bukan pemakaian)
+
+        // Bentuk "siklus": 1 baris = 1 pemasangan sampai diganti lagi
+        $siklus = collect();
+        $semuaGanti->groupBy('part')->each(function ($rows, $nama) use (&$siklus, $minHari) {
+            $rows = $rows->sortBy(fn($r) => $r->tanggal->format('Y-m-d'))->values();
+            foreach ($rows as $i => $r) {
+                $next = $rows[$i + 1] ?? null;
+                $hari = $next ? (int) abs($r->tanggal->diffInDays($next->tanggal)) : null;
+                $pakai = $next && $r->bw && $next->bw && $next->bw >= $r->bw ? $next->bw - $r->bw : null;
+                $siklus->push(
+                    (object) [
+                        'part' => $nama,
+                        'row' => $r,
+                        'qty' => (int) $r->qty,
+                        'tgl' => $r->tanggal,
+                        'bw_pasang' => $r->bw ?: null,
+                        'tgl_ganti' => $next?->tanggal,
+                        'bw_ganti' => $next?->bw ?: null,
+                        'pakai' => $pakai,
+                        'hari' => $hari,
+                        'per_qty' => $pakai !== null && $r->qty > 0 ? $pakai / $r->qty : null,
+                        'berjalan' => $next === null,
+                        'pendek' => $next !== null && $hari < $minHari,
+                        'teknisi' => $r->teknisi,
+                    ],
+                );
+            }
+        });
+
+        $siklusTampil = $partDipilih ? $siklus->where('part', $partDipilih) : $siklus;
+        $perPart = $siklusTampil->groupBy('part')->sortKeys();
     @endphp
 
-    <table class="data">
-        <thead>
-            <tr>
-                <th class="c" style="width:30px">No</th>
-                <th class="c" style="width:75px">Tanggal</th>
-                <th class="l">Nama Part</th>
-                <th class="c" style="width:40px">Qty</th>
-                <th class="r" style="width:100px">Counter BW Lalu</th>
-                <th class="r" style="width:110px">Counter BW Sekarang</th>
-                <th class="r" style="width:100px">Selisih BW</th>
-                @if ($adaColorPart)
-                    <th class="r" style="width:100px">Counter Color Lalu</th>
-                    <th class="r" style="width:110px">Counter Color Sekarang</th>
-                    <th class="r" style="width:100px">Selisih Color</th>
+    @forelse ($perPart as $namaPart => $baris)
+        @php
+            // Rata-rata hanya dari siklus selesai & tidak terlalu singkat
+            $valid = $baris->filter(fn($s) => $s->pakai !== null && !$s->pendek);
+            $sumLembar = $valid->sum('pakai');
+            $sumQty = $valid->sum('qty');
+            $rataPerQty = $sumQty > 0 ? $sumLembar / $sumQty : null;
+            $no = 0;
+        @endphp
+
+        <div class="part-judul">{{ $namaPart }}</div>
+        <div class="ringkas">
+            <div>
+                <div class="rinci">1 Qty rata-rata kira-kira</div>
+                <span class="besar">{{ $rataPerQty !== null ? $f($rataPerQty) . ' lembar' : '-' }}</span>
+            </div>
+            <div class="rinci">
+                @if ($rataPerQty !== null)
+                    Dari {{ $valid->count() }} pemasangan, {{ $f($sumQty) }} qty terpasang,
+                    {{ $f($sumLembar) }} lembar terpakai.
+                @else
+                    Belum cukup data (butuh minimal 1 pemasangan yang sudah diganti lagi).
                 @endif
-                <th class="r" style="width:80px">Selisih Hari</th>
-                <th class="l" style="width:100px">Teknisi</th>
-                <th class="l" style="width:180px">Keterangan</th>
-            </tr>
-        </thead>
-        <tbody>
-            @forelse ($barisPart as $i => $r)
-                @php
-                    $laluBw = $r->selisih_bw !== null && $r->bw ? $r->bw - $r->selisih_bw : null;
-                    $laluClr = $r->selisih_clr !== null && $r->color ? $r->color - $r->selisih_clr : null;
-                    $pindahPart = !$partDipilih && $partSebelumnya !== null && $partSebelumnya !== $r->part;
-                    $partSebelumnya = $r->part;
-                @endphp
-                <tr class="{{ $pindahPart ? 'ganti-part' : '' }}">
-                    <td class="center">{{ $i + 1 }}</td>
-                    <td class="center">{{ $r->tanggal->format('d/m/Y') }}</td>
-                    <td>{{ $r->part }}</td>
-                    <td class="center">{{ $r->qty }}</td>
-                    @if ($laluBw !== null)
-                        <td class="angka">{{ $f($laluBw) }}</td>
+            </div>
+        </div>
+
+        <table class="data part" style="margin-bottom:12px">
+            <thead>
+                <tr>
+                    <th class="c" style="width:30px">No</th>
+                    <th class="c" style="width:75px">Dipasang</th>
+                    <th class="c" style="width:45px">Qty</th>
+                    <th class="r" style="width:95px">Counter Saat Dipasang</th>
+                    <th class="c" style="width:75px">Diganti Lagi</th>
+                    <th class="r" style="width:95px">Counter Saat Diganti</th>
+                    <th class="r sel" style="width:95px">Terpakai (lembar)</th>
+                    <th class="r" style="width:65px">Lama</th>
+                    <th class="r" style="width:110px">Lembar / 1 Qty</th>
+                    <th class="l" style="width:100px">Teknisi</th>
+                    <th class="l" style="width:170px">Keterangan</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach ($baris as $s)
+                    @php $no++; @endphp
+                    @if ($s->berjalan)
+                        <tr class="berjalan">
+                            <td class="center">{{ $no }}</td>
+                            <td class="center">{{ $s->tgl->format('d/m/Y') }}</td>
+                            <td class="center"><strong>{{ $s->qty }}</strong></td>
+                            <td class="angka">{{ $s->bw_pasang ? $f($s->bw_pasang) : '-' }}</td>
+                            <td class="sel-ket" colspan="2">Masih terpasang</td>
+                            <td class="pakai center">-</td>
+                            <td class="sel-ket" colspan="2">belum diganti lagi</td>
+                            <td>{{ $s->teknisi ?? '-' }}</td>
+                            <td>
+                                <input type="text" class="ket-input" data-key="{{ $kunciKet($s->row) }}"
+                                    placeholder="Ketik keterangan..." aria-label="Keterangan {{ $s->part }}">
+                            </td>
+                        </tr>
                     @else
-                        <td class="awal">(awal)</td>
+                        <tr>
+                            <td class="center">{{ $no }}</td>
+                            <td class="center">{{ $s->tgl->format('d/m/Y') }}</td>
+                            <td class="center"><strong>{{ $s->qty }}</strong></td>
+                            <td class="angka">{{ $s->bw_pasang ? $f($s->bw_pasang) : '-' }}</td>
+                            <td class="center">{{ $s->tgl_ganti->format('d/m/Y') }}</td>
+                            <td class="angka">{{ $s->bw_ganti ? $f($s->bw_ganti) : '-' }}</td>
+                            <td class="pakai">{{ $s->pakai !== null ? $f($s->pakai) : '-' }}</td>
+                            <td class="angka">{{ $s->hari }} hari</td>
+                            @if ($s->pendek)
+                                <td class="perqty pendek">terlalu singkat</td>
+                            @else
+                                <td class="perqty">{{ $s->per_qty !== null ? $f($s->per_qty) : '-' }}</td>
+                            @endif
+                            <td>{{ $s->teknisi ?? '-' }}</td>
+                            <td>
+                                <input type="text" class="ket-input" data-key="{{ $kunciKet($s->row) }}"
+                                    placeholder="Ketik keterangan..." aria-label="Keterangan {{ $s->part }}">
+                            </td>
+                        </tr>
                     @endif
-                    <td class="angka">{{ $r->bw ? $f($r->bw) : '-' }}</td>
-                    <td class="selisih {{ $r->selisih_bw !== null && $r->selisih_bw < 0 ? 'minus' : '' }}">
-                        {{ $fmtSel($r->selisih_bw) }}
-                    </td>
-                    @if ($adaColorPart)
-                        @if ($laluClr !== null)
-                            <td class="angka">{{ $f($laluClr) }}</td>
-                        @else
-                            <td class="awal">(awal)</td>
-                        @endif
-                        <td class="angka">{{ $r->color ? $f($r->color) : '-' }}</td>
-                        <td class="selisih {{ $r->selisih_clr !== null && $r->selisih_clr < 0 ? 'minus' : '' }}">
-                            {{ $fmtSel($r->selisih_clr) }}
-                        </td>
-                    @endif
-                    <td class="angka">{{ $r->hari !== null ? $r->hari . ' hari' : '-' }}</td>
-                    <td>{{ $r->teknisi ?? '-' }}</td>
-                    <td>
-                        <input type="text" class="ket-input" data-key="{{ $kunciKet($r) }}"
-                            placeholder="Ketik keterangan..." aria-label="Keterangan {{ $r->part }}">
-                    </td>
-                </tr>
-            @empty
-                <tr>
-                    <td colspan="{{ $adaColorPart ? 13 : 10 }}" class="center">Tidak ada penggantian part pada
-                        {{ $periodeLabel }}.</td>
-                </tr>
-            @endforelse
-        </tbody>
-        @if ($partDipilih && $selList->count() > 0)
-            <tfoot>
-                <tr>
-                    <td colspan="6" style="text-align:right">Rata-rata selisih ({{ $selList->count() }}x
-                        pergantian)</td>
-                    <td class="angka">{{ $f($selList->avg()) }}</td>
-                    @if ($adaColorPart)
-                        <td colspan="3"></td>
-                    @endif
-                    <td class="angka">{{ $hariList->count() ? $f($hariList->avg()) . ' hari' : '-' }}</td>
-                    <td></td>
-                    <td></td>
-                </tr>
-                <tr>
-                    <td colspan="6" style="text-align:right">Terpendek / Terpanjang</td>
-                    <td class="angka">{{ $f($selList->min()) }} / {{ $f($selList->max()) }}</td>
-                    @if ($adaColorPart)
-                        <td colspan="3"></td>
-                    @endif
-                    <td class="angka">
-                        {{ $hariList->count() ? $f($hariList->min()) . ' / ' . $f($hariList->max()) : '-' }}</td>
-                    <td></td>
-                    <td></td>
-                </tr>
-            </tfoot>
-        @endif
-    </table>
-    <div class="catatan">"(awal)" = penggantian pertama yang tercatat untuk part itu, jadi belum ada pembanding.</div>
+                @endforeach
+            </tbody>
+        </table>
+    @empty
+        <div class="catatan center">Tidak ada penggantian part pada {{ $periodeLabel }}.</div>
+    @endforelse
+
+    <div class="catatan">
+        1 baris = 1 pemasangan. Terpakai = counter saat diganti lagi dikurangi counter saat dipasang.
+        Lembar / 1 Qty = Terpakai dibagi Qty yang dipasang. Pemasangan yang diganti lagi kurang dari
+        {{ $minHari }} hari ditandai "terlalu singkat" dan tidak ikut rata-rata (biasanya hanya tambah stok).
+    </div>
 
     @if ($totalTampil->isNotEmpty())
         <div class="sub">TOTAL PART YANG SUDAH DIGANTI <small>({{ $periodeLabel }})</small></div>
@@ -1079,6 +1202,121 @@
         </tbody>
     </table>
 
+    {{-- ===== 5. HISTORI COUNTER PER TAHUN (halaman akhir) ===== --}}
+    @php
+        $cnt = collect($riwayatCounter ?? []);
+        $adaClrCnt = $cnt->contains(fn($x) => $x->color !== null && $x->color > 0);
+        $perTahun = $cnt->groupBy(fn($x) => $x->tanggal->year)->sortKeysDesc();
+        $labelJenis = [
+            'deploy' => 'DEPLOY (awal)',
+            'service' => 'Service',
+            'ganti_keluar' => 'GANTI MESIN - DITARIK',
+            'ganti_masuk' => 'GANTI MESIN - TERPASANG',
+        ];
+        $kolomCnt = $adaClrCnt ? 9 : 7;
+    @endphp
+
+    <div class="hal-akhir">
+        <div class="sub">
+            HISTORI COUNTER PER TAHUN
+            <small>(dari awal deploy dan ganti mesin; counter dari Service Log; selisih tidak dihitung lintas
+                mesin; tidak terpengaruh filter tahun)</small>
+        </div>
+
+        <table class="data">
+            <thead>
+                <tr>
+                    <th class="c" style="width:75px">Tanggal</th>
+                    <th class="l" style="width:170px">Kejadian</th>
+                    <th class="l" style="width:110px">No Seri</th>
+                    <th class="r" style="width:100px">Counter BW</th>
+                    <th class="r" style="width:100px">Selisih BW</th>
+                    @if ($adaClrCnt)
+                        <th class="r" style="width:100px">Counter Color</th>
+                        <th class="r" style="width:100px">Selisih Color</th>
+                    @endif
+                    <th class="l" style="width:110px">Teknisi</th>
+                    <th class="l">Keterangan</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse ($perTahun as $thn => $barisCnt)
+                    <tr class="grup-tgl">
+                        <td colspan="{{ $kolomCnt }}">TAHUN {{ $thn }}</td>
+                    </tr>
+
+                    @foreach ($barisCnt as $x)
+                        @php
+                            $kls =
+                                $x->jenis === 'deploy'
+                                    ? 'cnt-deploy'
+                                    : (str_starts_with($x->jenis, 'ganti')
+                                        ? 'cnt-ganti'
+                                        : '');
+                        @endphp
+                        <tr class="{{ $kls }}">
+                            <td class="center">{{ $x->tanggal->format('d/m/Y') }}</td>
+                            <td>
+                                {{ $labelJenis[$x->jenis] ?? $x->jenis }}
+                                @if ($x->jenis === 'service' && $x->tipe)
+                                    <span class="kecil">{{ $x->tipe }}</span>
+                                @endif
+                            </td>
+                            <td>{{ $x->sn }}</td>
+                            <td class="angka">{{ $x->bw !== null ? $f($x->bw) : '-' }}</td>
+                            <td class="selisih {{ $x->selisih_bw !== null && $x->selisih_bw < 0 ? 'minus' : '' }}">
+                                {{ $x->jenis === 'ganti_masuk' ? 'mulai baru' : $fmtSel($x->selisih_bw) }}
+                            </td>
+                            @if ($adaClrCnt)
+                                <td class="angka">{{ $x->color !== null ? $f($x->color) : '-' }}</td>
+                                <td
+                                    class="selisih {{ $x->selisih_clr !== null && $x->selisih_clr < 0 ? 'minus' : '' }}">
+                                    {{ $x->jenis === 'ganti_masuk' ? 'mulai baru' : $fmtSel($x->selisih_clr) }}
+                                </td>
+                            @endif
+                            <td>{{ $x->teknisi ?? '-' }}</td>
+                            <td>{{ $x->ket }}</td>
+                        </tr>
+                    @endforeach
+
+                    {{-- Subtotal pemakaian per mesin pada tahun ini (hanya selisih >= 0) --}}
+                    @foreach ($barisCnt->groupBy('machine_id') as $grpMesin)
+                        @php
+                            $pakaiBw = $grpMesin->pluck('selisih_bw')->filter(fn($v) => $v !== null && $v >= 0)->sum();
+                            $pakaiClr = $grpMesin
+                                ->pluck('selisih_clr')
+                                ->filter(fn($v) => $v !== null && $v >= 0)
+                                ->sum();
+                        @endphp
+                        <tr class="cnt-sub">
+                            <td colspan="3" style="text-align:right">
+                                Pemakaian {{ $grpMesin->first()->sn }} tahun {{ $thn }}
+                            </td>
+                            <td></td>
+                            <td class="angka">{{ $f($pakaiBw) }}</td>
+                            @if ($adaClrCnt)
+                                <td></td>
+                                <td class="angka">{{ $f($pakaiClr) }}</td>
+                            @endif
+                            <td colspan="2"></td>
+                        </tr>
+                    @endforeach
+                @empty
+                    <tr>
+                        <td colspan="{{ $kolomCnt }}" class="center">Belum ada data counter dari Service Log.
+                        </td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+
+        <div class="catatan">
+            Baris hijau = deploy awal (Service Log tipe RN). Baris oranye = ganti mesin (ditarik lalu terpasang).
+            Selisih mesin pengganti dimulai dari awal, tidak dibandingkan dengan mesin lama.
+            Selisih ⚠ minus = counter lebih kecil dari kunjungan sebelumnya, kemungkinan salah input.
+        </div>
+    </div>
+
     <div class="tgl-cetak">Dicetak: {{ now()->format('d-m-Y H:i') }}</div>
 
     {{-- Hanya tampil di layar (tidak ikut tercetak): kolom kontrak yang terbaca --}}
@@ -1105,7 +1343,8 @@
                 try {
                     localStorage.setItem(kunci, nilai);
                 } catch (e) {
-                    /* abaikan */ }
+                    /* abaikan */
+                }
             };
             const baca = (kunci) => {
                 try {

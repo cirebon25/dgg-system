@@ -24,6 +24,12 @@ class Kernel extends ConsoleKernel
             ->name('sync-fingerspot-absensi')
             ->everyMinute()
             ->withoutOverlapping(10);
+
+        // Rekap part keluar harian per teknisi, dikirim lewat WA jam 16:30
+        $schedule->call(fn() => Artisan::call('rekap:part-harian'))
+            ->name('rekap-part-harian-wa')
+            ->dailyAt('16:30')
+            ->withoutOverlapping(30);
     }
 
     /**

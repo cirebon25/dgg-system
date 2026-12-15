@@ -187,10 +187,23 @@ class PrintRayonController extends Controller
     // - Selisih dimasukkan ke bulan tanggal log yang bersangkutan.
     // - Kalau counter turun (reset / ganti unit / salah ketik) atau selisih melebihi
     //   LONJAKAN_MAKS, selisih dianggap 0 dan counter tetap jadi titik awal berikutnya.
+    //
+    // Selain pemakaian, fungsi ini mengembalikan counter untuk ditampilkan:
+    // - ctr_bw / ctr_color : indeks 0 = counter terakhir sebelum 1 Januari,
+    //                        indeks 1..12 = counter terakhir di akhir bulan tsb
+    //                        (bulan tanpa service ikut bulan sebelumnya, null = belum ada data)
+    // - awal_bw / awal_color : titik awal terakhir di tahun terpilih (counter pertama mesin atau
+    //                        counter setelah reset/lonjakan), dipakai sebagai "counter lalu" setahun
     private function susunPemakaian($logs, int $year): array
     {
         $bw    = array_fill(1, 12, 0);
         $color = array_fill(1, 12, 0);
+
+        $ctrBw    = array_fill(0, 13, null);
+        $ctrColor = array_fill(0, 13, null);
+
+        $awalBw    = null;
+        $awalColor = null;
 
         $lastBw    = null;
         $lastColor = null;
@@ -212,6 +225,22 @@ class PrintRayonController extends Controller
                 $deltaColor = $selisih <= self::LONJAKAN_MAKS ? $selisih : 0;
             }
 
+            // Titik awal (untuk tampilan "counter lalu" setahun): counter pertama mesin, atau counter
+            // setelah reset / counter turun / lonjakan. Hanya dicatat untuk log di tahun terpilih;
+            // kalau sudah ada counter sebelum tahun itu, yang dipakai ctr_bw[0].
+            if ($cBw > 0 && $tgl->year === $year) {
+                $resetBw = $lastBw !== null && ($cBw < $lastBw || ($cBw - $lastBw) > self::LONJAKAN_MAKS);
+                if ($lastBw === null || $resetBw) {
+                    $awalBw = $cBw;
+                }
+            }
+            if ($cColor > 0 && $tgl->year === $year) {
+                $resetColor = $lastColor !== null && ($cColor < $lastColor || ($cColor - $lastColor) > self::LONJAKAN_MAKS);
+                if ($lastColor === null || $resetColor) {
+                    $awalColor = $cColor;
+                }
+            }
+
             if ($cBw > 0) {
                 $lastBw = $cBw;
             }
@@ -219,12 +248,32 @@ class PrintRayonController extends Controller
                 $lastColor = $cColor;
             }
 
+            if ($tgl->year < $year) {
+                $ctrBw[0]    = $lastBw;
+                $ctrColor[0] = $lastColor;
+            }
+
             if ($tgl->year === $year) {
-                $bw[$tgl->month]    += $deltaBw;
-                $color[$tgl->month] += $deltaColor;
+                $bw[$tgl->month]       += $deltaBw;
+                $color[$tgl->month]    += $deltaColor;
+                $ctrBw[$tgl->month]    = $lastBw;
+                $ctrColor[$tgl->month] = $lastColor;
             }
         }
 
-        return ['bw' => $bw, 'color' => $color];
+        // Bulan tanpa service: counter ikut bulan sebelumnya
+        for ($m = 1; $m <= 12; $m++) {
+            $ctrBw[$m]    ??= $ctrBw[$m - 1];
+            $ctrColor[$m] ??= $ctrColor[$m - 1];
+        }
+
+        return [
+            'bw'         => $bw,
+            'color'      => $color,
+            'ctr_bw'     => $ctrBw,
+            'ctr_color'  => $ctrColor,
+            'awal_bw'    => $awalBw,
+            'awal_color' => $awalColor,
+        ];
     }
 }

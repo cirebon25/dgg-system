@@ -1,0 +1,252 @@
+== composer ==
+
+        "phpunit/phpunit": "^10.1",
+            "pestphp/pest-plugin": true,
+== phpunit ==
+        <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
+        <!-- <env name="DB_DATABASE" value=":memory:"/> -->
+== config/app ==
+>     | Autoloaded Service Providers
+      |--------------------------------------------------------------------------
+      |
+>     | The service providers listed here will be automatically loaded on the
+      | request to your application. Feel free to add your own services to
+      | this array to grant expanded functionality to your applications.
+      |
+>     'providers' => ServiceProvider::defaultProviders()->merge([
+          /*
+>          * Package Service Providers...
+           */
+  
+          /*
+>          * Application Service Providers...
+           */
+>         App\Providers\AppServiceProvider::class,
+>         App\Providers\AuthServiceProvider::class,
+>         // App\Providers\BroadcastServiceProvider::class,
+>         App\Providers\EventServiceProvider::class,
+>         App\Providers\Filament\AdminPanelProvider::class,
+>         App\Providers\RouteServiceProvider::class,
+      ])->toArray(),
+  
+      /*
+== Kernel ==
+<?php
+
+namespace App\Console;
+
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Support\Facades\Artisan;
+
+class Kernel extends ConsoleKernel
+{
+    /**
+     * Define the application's command schedule.
+     */
+    protected function schedule(Schedule $schedule): void
+    {
+        $schedule->command('sparepart:snapshot')
+            ->monthlyOn(1, '00:00')
+            ->name('snapshot-sparepart-stock')
+            ->withoutOverlapping();
+
+        // Dijalankan di proses yang sama (tanpa membuka php.exe baru),
+        // supaya tidak ada jendela terminal yang muncul tiap menit.
+        $schedule->call(fn() => Artisan::call('fingerspot:sync'))
+            ->name('sync-fingerspot-absensi')
+            ->everyMinute()
+            ->withoutOverlapping(10);
+    }
+
+    /**
+     * Register the commands for the application.
+     */
+    protected function commands(): void
+    {
+        $this->load(__DIR__ . '/Commands');
+        require base_path('routes/console.php');
+    }
+}
+== SnapshotSparepartStock ==
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Sparepart;
+use App\Models\SparepartStockSnapshot;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+
+class SnapshotSparepartStock extends Command
+{
+    protected $signature = 'sparepart:snapshot {--bulan=} {--tahun=}';
+    protected $description = 'Ambil snapshot stok akhir semua sparepart untuk bulan tertentu (default: bulan lalu)';
+
+    public function handle(): int
+    {
+        // Default: snapshot untuk bulan LALU (karena dijalankan tanggal 1, artinya
+        // stok yang dipotret adalah stok akhir di hari terakhir bulan sebelumnya)
+        $now    = now();
+        $bulan  = $this->option('bulan') ?? $now->copy()->subMonth()->month;
+        $tahun  = $this->option('tahun') ?? $now->copy()->subMonth()->year;
+
+        $spareparts = Sparepart::all();
+        $count = 0;
+
+        foreach ($spareparts as $sp) {
+            SparepartStockSnapshot::updateOrCreate(
+                [
+                    'sparepart_id' => $sp->id,
+                    'bulan'        => $bulan,
+                    'tahun'        => $tahun,
+                ],
+                [
+                    'stok_akhir'  => $sp->stok,
+                    'snapshot_at' => $now,
+                ]
+            );
+            $count++;
+        }
+
+        $this->info("Snapshot stok berhasil disimpan untuk {$count} sparepart, periode {$bulan}/{$tahun}.");
+        Log::info("Sparepart stock snapshot dijalankan untuk periode {$bulan}/{$tahun}, {$count} item.");
+
+        return self::SUCCESS;
+    }
+}
+== SendProspectFollowupReminder ==
+== PartUsageHeader ==
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class PartUsageHeader extends Model
+{
+    protected $guarded = [];
+
+    public function technician(): BelongsTo
+    {
+        return $this->belongsTo(Technician::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(PartUsageItem::class, 'part_usage_header_id');
+    }
+}
+== TechnicianStock ==
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use App\Traits\UppercaseAttributes;
+
+class TechnicianStock extends Model
+{
+    use UppercaseAttributes;
+    // Buka akses agar bisa ditambah/dikurangi secara otomatis
+    protected $guarded = [];
+
+    // Relasi ke tabel Sparepart
+    public function sparepart() 
+    { 
+        return $this->belongsTo(Sparepart::class); 
+    }
+    
+    // Relasi ke tabel Teknisi
+    public function technician() 
+    { 
+        return $this->belongsTo(Technician::class); 
+    }
+}
+== Sparepart ==
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use App\Traits\UppercaseAttributes;
+use App\Traits\LogInputan;
+
+class Sparepart extends Model
+{
+    use HasFactory, UppercaseAttributes, LogInputan;
+
+    protected $fillable = [
+        'nama_sparepart',
+        'nama_alias',
+        'code_part',
+        'no_part',
+        'stok',
+        'stok_minimum',
+        'auto_order',
+        'harga_beli',
+        'keterangan',
+    ];
+
+    protected $casts = [
+        'auto_order' => 'boolean',
+    ];
+
+    // Helper: tampilkan nama lengkap + alias untuk dropdown
+    public function getLabelLengkapAttribute(): string
+    {
+        if ($this->nama_alias) {
+            return "{$this->nama_sparepart} ({$this->nama_alias})";
+        }
+        return $this->nama_sparepart;
+    }
+
+    // Scope: stok <= stok minimum DAN ikut order otomatis
+    public function scopeStokMenipis($query)
+    {
+        return $query
+            ->where('auto_order', true)
+            ->whereColumn('stok', '<=', 'stok_minimum');
+    }
+
+    // --- RELASI ---
+    public function sparepartEntries()
+    {
+        return $this->hasMany(SparepartEntry::class);
+    }
+
+    public function partBorrowings()
+    {
+        return $this->hasMany(PartBorrowing::class);
+    }
+
+    public function partReturns()
+    {
+        return $this->hasMany(PartReturn::class);
+    }
+
+    public function deployments()
+    {
+        return $this->belongsToMany(Deployment::class, 'deployment_sparepart', 'sparepart_id', 'deployment_id')
+            ->withPivot('jumlah')
+            ->withTimestamps();
+    }
+
+    public function technicianStocks()
+    {
+        return $this->hasMany(\App\Models\TechnicianStock::class, 'sparepart_id');
+    }
+
+    public function orderPartItems()
+    {
+        return $this->hasMany(\App\Models\OrderPartItem::class, 'sparepart_id');
+    }
+}
+== technicians columns ==
+["id","rayon_id","nama_technician","nomor_hp","created_at","updated_at"]
+== technician_stocks columns ==
+["id","technician_id","sparepart_id","jumlah","created_at","updated_at"]
+

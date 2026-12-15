@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Machine;
 use App\Models\MachineEvent;
+use App\Models\MachineReplacement;
 use App\Models\ServiceLog;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -11,9 +12,18 @@ use Illuminate\Http\Request;
 class MachineRiwayatController extends Controller
 {
     private const NAMA_BULAN = [
-        1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
-        5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
-        9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+        1 => 'Januari',
+        2 => 'Februari',
+        3 => 'Maret',
+        4 => 'April',
+        5 => 'Mei',
+        6 => 'Juni',
+        7 => 'Juli',
+        8 => 'Agustus',
+        9 => 'September',
+        10 => 'Oktober',
+        11 => 'November',
+        12 => 'Desember',
     ];
 
     /**
@@ -31,6 +41,15 @@ class MachineRiwayatController extends Controller
 
     // PPN default jika kontrak tidak punya kolom PPN / nilainya 0
     private const PPN_DEFAULT = 11.0;
+
+    /**
+     * Nama kolom tabel machine_replacements (Rolling).
+     * SESUAIKAN jika nama kolom di database berbeda.
+     */
+    private const REPL_LAMA   = 'old_machine_id';
+    private const REPL_BARU   = 'new_machine_id';
+    private const REPL_BW     = 'counter_bw_final';
+    private const REPL_COLOR  = 'counter_color_final';
 
     // Kata kunci pencarian kolom kontrak (semua kata dalam satu grup harus ada di nama kolom)
     private const KONTRAK_CARI = [
@@ -78,19 +97,19 @@ class MachineRiwayatController extends Controller
 
         // Daftar tahun untuk dropdown filter
         $daftarTahun = $logsMesin->pluck('tanggal')->filter()
-            ->map(fn ($t) => Carbon::parse($t)->year)
-            ->merge($events->map(fn ($e) => $e->tanggal->year))
+            ->map(fn($t) => Carbon::parse($t)->year)
+            ->merge($events->map(fn($e) => $e->tanggal->year))
             ->push(now()->year)
             ->unique()->sortDesc()->values();
 
         // ===== Event pada tahun terpilih (untuk riwayat kejadian) =====
         $eventsTahun = $events
-            ->filter(fn ($e) => !$tahun || $e->tanggal->year === $tahun)
+            ->filter(fn($e) => !$tahun || $e->tanggal->year === $tahun)
             ->values();
 
         $kembar = $eventsTahun
-            ->groupBy(fn ($e) => $e->tanggal->toDateString())
-            ->filter(fn ($g) => $g->count() > 1);
+            ->groupBy(fn($e) => $e->tanggal->toDateString())
+            ->filter(fn($g) => $g->count() > 1);
 
         $urutKembar = $kembar->keys()->values();
 
@@ -102,8 +121,8 @@ class MachineRiwayatController extends Controller
 
         $dobel = $eventsTahun
             ->where('tipe', 'service')
-            ->groupBy(fn ($e) => $e->tanggal->toDateString() . '|' . ($e->keterangan ?? '') . '|' . ($e->cbw ?? ''))
-            ->filter(fn ($g) => $g->count() > 1);
+            ->groupBy(fn($e) => $e->tanggal->toDateString() . '|' . ($e->keterangan ?? '') . '|' . ($e->cbw ?? ''))
+            ->filter(fn($g) => $g->count() > 1);
 
         foreach ($dobel as $grup) {
             foreach ($grup as $e) {
@@ -120,7 +139,7 @@ class MachineRiwayatController extends Controller
                 $nama = $g->first()->sparepart->nama_sparepart ?? '-';
 
                 $rows = $g
-                    ->groupBy(fn ($e) => $e->service_log_id ?: 'e' . $e->id)
+                    ->groupBy(fn($e) => $e->service_log_id ?: 'e' . $e->id)
                     ->map(function ($items) use ($nama) {
                         $first = $items->first();
 
@@ -137,7 +156,7 @@ class MachineRiwayatController extends Controller
                             'hari'         => null,
                         ];
                     })
-                    ->sortBy(fn ($r) => $r->tanggal->timestamp)
+                    ->sortBy(fn($r) => $r->tanggal->timestamp)
                     ->values();
 
                 $rows->each(function ($r, $i) use ($rows) {
@@ -160,14 +179,14 @@ class MachineRiwayatController extends Controller
             ->values();
 
         $gantiTahun = $semuaGanti
-            ->filter(fn ($r) => !$tahun || $r->tanggal->year === $tahun)
-            ->sort(fn ($a, $b) => [$a->tanggal->timestamp, $a->part] <=> [$b->tanggal->timestamp, $b->part])
+            ->filter(fn($r) => !$tahun || $r->tanggal->year === $tahun)
+            ->sort(fn($a, $b) => [$a->tanggal->timestamp, $a->part] <=> [$b->tanggal->timestamp, $b->part])
             ->values();
 
         $totalPart = $gantiTahun
             ->groupBy('sparepart_id')
             ->map(function ($g) {
-                $valid = $g->pluck('selisih_bw')->filter(fn ($v) => $v !== null && $v >= 0);
+                $valid = $g->pluck('selisih_bw')->filter(fn($v) => $v !== null && $v >= 0);
 
                 return (object) [
                     'nama'     => $g->first()->part,
@@ -181,7 +200,7 @@ class MachineRiwayatController extends Controller
             ->values();
 
         $grandPart    = $gantiTahun->sum('qty');
-        $adaColorPart = $gantiTahun->contains(fn ($r) => !empty($r->color));
+        $adaColorPart = $gantiTahun->contains(fn($r) => !empty($r->color));
 
         // ===== Pemakaian counter per bulan + tagihan =====
         $kontrak   = $this->bacaKontrak($machine);
@@ -202,24 +221,24 @@ class MachineRiwayatController extends Controller
             }
         });
 
-        $baris = $deret->filter(fn ($r) => !$r->kosong);
+        $baris = $deret->filter(fn($r) => !$r->kosong);
         $penuh = $baris->where('penuh', true);
 
         $tot = (object) [
             'bw'       => $baris->sum('bw'),
             'color'    => $baris->sum('color'),
-            'sewa'     => $baris->sum(fn ($r) => $r->tagihan->sewa ?? 0),
-            'biaya'    => $baris->sum(fn ($r) => $r->tagihan->biaya ?? 0),
-            'subtotal' => $baris->sum(fn ($r) => $r->tagihan->subtotal ?? 0),
-            'ppn'      => $baris->sum(fn ($r) => $r->tagihan->ppn ?? 0),
-            'total'    => $baris->sum(fn ($r) => $r->tagihan->total ?? 0),
+            'sewa'     => $baris->sum(fn($r) => $r->tagihan->sewa ?? 0),
+            'biaya'    => $baris->sum(fn($r) => $r->tagihan->biaya ?? 0),
+            'subtotal' => $baris->sum(fn($r) => $r->tagihan->subtotal ?? 0),
+            'ppn'      => $baris->sum(fn($r) => $r->tagihan->ppn ?? 0),
+            'total'    => $baris->sum(fn($r) => $r->tagihan->total ?? 0),
         ];
 
         $rata = (object) [
             'n'     => $penuh->count(),
             'bw'    => $penuh->isNotEmpty() ? (int) round($penuh->avg('bw')) : null,
             'color' => $penuh->isNotEmpty() ? (int) round($penuh->avg('color')) : null,
-            'total' => $penuh->isNotEmpty() ? (int) round($penuh->avg(fn ($r) => $r->tagihan->total ?? 0)) : null,
+            'total' => $penuh->isNotEmpty() ? (int) round($penuh->avg(fn($r) => $r->tagihan->total ?? 0)) : null,
         ];
 
         $bulanIni = $baris->firstWhere('key', now()->format('Y-m'));
@@ -262,14 +281,162 @@ class MachineRiwayatController extends Controller
             'tot'           => $tot,
             'rata'          => $rata,
             'bulanIni'      => $bulanIni,
-            'adaColor'      => $baris->contains(fn ($r) => $r->color > 0),
+            'adaColor'      => $baris->contains(fn($r) => $r->color > 0),
             'anomali'       => $pemakaian->anomali,
 
             'gantiTahun'    => $gantiTahun,
             'totalPart'     => $totalPart,
             'grandPart'     => $grandPart,
             'adaColorPart'  => $adaColorPart,
+
+            // Histori counter per tahun (halaman akhir): deploy awal + ganti mesin, dari Service Log
+            'riwayatCounter' => $this->riwayatCounter($machine),
         ]);
+    }
+
+    /**
+     * Histori counter lintas mesin (tidak terpengaruh filter tahun).
+     *
+     * - Rantai mesin disusun dari tabel Rolling (machine_replacements): mesin lama -> mesin ini -> mesin baru.
+     * - Counter diambil dari Service Log. Tipe kunjungan 'RN' = deploy / instalasi awal.
+     * - Baris ganti mesin: mesin lama (counter akhir dari Rolling) dan mesin baru (counter awal).
+     * - Selisih dihitung per mesin, tidak pernah lintas mesin.
+     */
+    private function riwayatCounter(Machine $machine)
+    {
+        $lama = self::REPL_LAMA;
+        $baru = self::REPL_BARU;
+
+        // 1. Susun rantai mesin
+        $rantai = [$machine->id];
+        $swaps  = collect();
+
+        $cari = $machine->id;
+        for ($i = 0; $i < 20; $i++) { // telusur mundur
+            $r = MachineReplacement::where($baru, $cari)->orderByDesc('tanggal')->first();
+            if (!$r || in_array($r->$lama, $rantai)) break;
+
+            array_unshift($rantai, $r->$lama);
+            $swaps->push($r);
+            $cari = $r->$lama;
+        }
+
+        $cari = $machine->id;
+        for ($i = 0; $i < 20; $i++) { // telusur maju
+            $r = MachineReplacement::where($lama, $cari)->orderBy('tanggal')->first();
+            if (!$r || in_array($r->$baru, $rantai)) break;
+
+            $rantai[] = $r->$baru;
+            $swaps->push($r);
+            $cari = $r->$baru;
+        }
+
+        $urut  = array_flip($rantai);
+        $mesin = Machine::whereIn('id', $rantai)->get()->keyBy('id');
+        $rows  = collect();
+
+        // 2. Baris dari Service Log (tipe RN = deploy awal)
+        foreach ($rantai as $mid) {
+            $logs = ServiceLog::with('technician')
+                ->where('machine_id', $mid)
+                ->orderBy('tanggal')
+                ->orderBy('id')
+                ->get()
+                ->filter(fn($l) => $l->tanggal && (
+                    $l->tipe_kunjungan === 'RN'
+                    || (float) $l->counter_bw > 0
+                    || (float) $l->counter_color > 0
+                ));
+
+            foreach ($logs as $l) {
+                $rows->push((object) [
+                    'jenis'      => $l->tipe_kunjungan === 'RN' ? 'deploy' : 'service',
+                    'prio'       => $l->tipe_kunjungan === 'RN' ? 0 : 1,
+                    'tanggal'    => Carbon::parse($l->tanggal)->startOfDay(),
+                    'machine_id' => $mid,
+                    'sn'         => $mesin[$mid]->serial_number ?? '-',
+                    'tipe'       => $l->tipe_kunjungan,
+                    'bw'         => $l->counter_bw !== null ? (float) $l->counter_bw : null,
+                    'color'      => $l->counter_color !== null ? (float) $l->counter_color : null,
+                    'teknisi'    => $l->technician->nama_technician ?? null,
+                    'ket'        => null,
+                ]);
+            }
+        }
+
+        // 3. Baris ganti mesin (ditarik = mesin lama, terpasang = mesin baru)
+        $barisLog = $rows->values();
+
+        foreach ($swaps as $r) {
+            $mLama   = $r->$lama;
+            $mBaru   = $r->$baru;
+            $tglSwap = Carbon::parse($r->tanggal)->startOfDay();
+
+            $awalBaru = $barisLog
+                ->where('machine_id', $mBaru)
+                ->sortBy(fn($x) => $x->tanggal->timestamp)
+                ->first();
+
+            $rows->push((object) [
+                'jenis'      => 'ganti_keluar',
+                'prio'       => 9,
+                'tanggal'    => $tglSwap,
+                'machine_id' => $mLama,
+                'sn'         => $mesin[$mLama]->serial_number ?? '-',
+                'tipe'       => null,
+                'bw'         => $r->{self::REPL_BW} !== null ? (float) $r->{self::REPL_BW} : null,
+                'color'      => $r->{self::REPL_COLOR} !== null ? (float) $r->{self::REPL_COLOR} : null,
+                'teknisi'    => null,
+                'ket'        => 'Mesin ditarik (counter akhir)',
+            ]);
+
+            $rows->push((object) [
+                'jenis'      => 'ganti_masuk',
+                'prio'       => -1,
+                'tanggal'    => $tglSwap,
+                'machine_id' => $mBaru,
+                'sn'         => $mesin[$mBaru]->serial_number ?? '-',
+                'tipe'       => null,
+                'bw'         => $awalBaru->bw ?? null,
+                'color'      => $awalBaru->color ?? null,
+                'teknisi'    => null,
+                'ket'        => 'Mesin pengganti terpasang (counter awal)',
+            ]);
+        }
+
+        // 4. Urutkan: tanggal -> urutan mesin dalam rantai -> prioritas jenis
+        $rows = $rows->sortBy(fn($x) => sprintf(
+            '%s|%02d|%02d',
+            $x->tanggal->format('Y-m-d'),
+            $urut[$x->machine_id],
+            $x->prio + 1
+        ))->values();
+
+        // 5. Selisih per mesin (tidak lintas mesin)
+        $lastBw  = [];
+        $lastClr = [];
+
+        foreach ($rows as $x) {
+            $mid = $x->machine_id;
+            $x->selisih_bw  = null;
+            $x->selisih_clr = null;
+
+            if ($x->jenis === 'ganti_masuk') {
+                continue; // awal mesin baru, tidak ada pembanding
+            }
+
+            if ($x->bw !== null && isset($lastBw[$mid])) {
+                $x->selisih_bw = $x->bw - $lastBw[$mid];
+            }
+            if ($x->color !== null && isset($lastClr[$mid])) {
+                $x->selisih_clr = $x->color - $lastClr[$mid];
+            }
+
+            if ($x->bw !== null)    $lastBw[$mid]  = $x->bw;
+            if ($x->color !== null) $lastClr[$mid] = $x->color;
+        }
+
+        return $rows;
     }
 
     /**
@@ -280,14 +447,14 @@ class MachineRiwayatController extends Controller
     private function hitungPemakaian($logs): object
     {
         $perTgl = $logs
-            ->filter(fn ($l) => $l->tanggal)
-            ->groupBy(fn ($l) => Carbon::parse($l->tanggal)->toDateString())
-            ->map(fn ($g, $tgl) => (object) [
+            ->filter(fn($l) => $l->tanggal)
+            ->groupBy(fn($l) => Carbon::parse($l->tanggal)->toDateString())
+            ->map(fn($g, $tgl) => (object) [
                 'tgl'   => Carbon::parse($tgl)->startOfDay(),
                 'bw'    => $g->max('counter_bw') ?: null,
                 'color' => $g->max('counter_color') ?: null,
             ])
-            ->sortBy(fn ($r) => $r->tgl->timestamp)
+            ->sortBy(fn($r) => $r->tgl->timestamp)
             ->values();
 
         $bulan = [];
@@ -356,7 +523,7 @@ class MachineRiwayatController extends Controller
                     'tagihan'      => null,
                 ];
             })
-            ->filter(fn ($r) => $r->hari > 0);
+            ->filter(fn($r) => $r->hari > 0);
 
         return (object) ['rows' => $rows, 'anomali' => $anomali];
     }
@@ -474,7 +641,7 @@ class MachineRiwayatController extends Controller
                     if (str_contains($k, $x)) continue 2;
                 }
 
-                if (collect($kata)->every(fn ($w) => str_contains($k, $w))) {
+                if (collect($kata)->every(fn($w) => str_contains($k, $w))) {
                     return $key;
                 }
             }

@@ -141,7 +141,7 @@
         }
 
         .rank-nama {
-            width: 240px;
+            width: 300px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -166,18 +166,37 @@
         }
 
         .rank-val {
-            width: 210px;
-            text-align: right;
+            width: 560px;
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 12px;
             white-space: nowrap;
         }
 
-        .rank-val b {
-            font-weight: 700;
+        .rank-val .tot {
+            width: 62px;
+            text-align: right;
+            font-size: 11px;
         }
 
-        .rank-val small {
+        .rank-val .rumus {
+            width: 230px;
+            text-align: left;
+            font-size: 10px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .rank-val .rumus .lbl {
+            display: inline-block;
+            width: 40px;
+            text-align: left;
             color: #555;
-            font-size: 9px;
+            font-weight: 600;
+        }
+
+        .rank-val .rumus .warn {
+            color: #b00020;
         }
 
         .legend {
@@ -518,6 +537,9 @@
             11 => 'Nov',
             12 => 'Des',
         ];
+
+        // Format angka counter: kosong/null tampil '-'
+        $fmtCtr = fn($v) => $v ? number_format((int) $v, 0, ',', '.') : '-';
     @endphp
 
     {{-- ================= FILTER ================= --}}
@@ -579,10 +601,10 @@
 
             <label>Tampilkan
                 <select id="f-top">
-                    <option value="0">Semua customer</option>
-                    <option value="10">Top 10</option>
-                    <option value="20">Top 20</option>
-                    <option value="50">Top 50</option>
+                    <option value="0">Semua mesin</option>
+                    <option value="10">Top 10 mesin</option>
+                    <option value="20">Top 20 mesin</option>
+                    <option value="50">Top 50 mesin</option>
                 </select>
             </label>
 
@@ -596,14 +618,15 @@
     {{-- ================= DIAGRAM RANKING CUSTOMER ================= --}}
     <div class="summary">
         <div class="summary-head">
-            <h3>Ranking Pemakaian Customer</h3>
+            <h3>Ranking Pemakaian per No Seri</h3>
             <span id="sum-periode"></span>
             <span id="sum-total"></span>
+            <span id="sum-ket" style="font-weight:600;"></span>
             <span class="legend"><i style="background:#444"></i>BW<i style="background:#e67e22"></i>Color</span>
         </div>
         <div class="summary-body">
             <div id="sum-chart"></div>
-            <div class="empty" id="sum-kosong" style="display:none;">Tidak ada customer yang cocok dengan filter.</div>
+            <div class="empty" id="sum-kosong" style="display:none;">Tidak ada mesin yang cocok dengan filter.</div>
         </div>
     </div>
 
@@ -618,10 +641,33 @@
                     $m = $row->machine;
                     $c = $row->customer;
                     $k = $row->kontrak;
+
                     $bw = $row->pemakaian['bw'];
                     $color = $row->pemakaian['color'];
                     $maks = max(1, max($bw), max($color));
                     $bulanIni = (int) $month;
+
+                    // Counter dari service log: indeks 0 = akhir tahun lalu, indeks 1..12 = akhir bulan tsb
+                    $ctrBw = $row->pemakaian['ctr_bw'] ?? [];
+                    $ctrColor = $row->pemakaian['ctr_color'] ?? [];
+                    $ctrBwIni = $ctrBw[$bulanIni] ?? null;
+                    $ctrColorIni = $ctrColor[$bulanIni] ?? null;
+                    // Kalau belum ada counter sebelumnya (log pertama mesin = titik awal), counter lalu = counter itu sendiri
+                    $ctrBwLalu = $ctrBw[$bulanIni - 1] ?? $ctrBwIni;
+                    $ctrColorLalu = $ctrColor[$bulanIni - 1] ?? $ctrColorIni;
+
+                    // Tanda jika Skrng - Lalu tidak sama dengan hasil (counter turun / lonjakan dianggap 0)
+                    $janggalBw = $ctrBwLalu !== null && $ctrBwIni !== null && $ctrBwIni - $ctrBwLalu !== $bw[$bulanIni];
+                    $janggalColor =
+                        $ctrColorLalu !== null &&
+                        $ctrColorIni !== null &&
+                        $ctrColorIni - $ctrColorLalu !== $color[$bulanIni];
+
+                    // Counter setahun (untuk ranking periode "Setahun"): akhir tahun lalu -> akhir tahun ini
+                    $ctrBwAwalTh = $row->pemakaian['awal_bw'] ?? null ?: $ctrBw[0] ?? null;
+                    $ctrBwAkhirTh = $ctrBw[12] ?? null;
+                    $ctrColorAwalTh = $row->pemakaian['awal_color'] ?? null ?: $ctrColor[0] ?? null;
+                    $ctrColorAkhirTh = $ctrColor[12] ?? null;
                     $rupiah = fn($v) => 'Rp ' . number_format((float) $v, 0, ',', '.');
                     $angka = fn($v) => number_format((float) $v, 0, ',', '.');
 
@@ -636,7 +682,12 @@
                     data-service="{{ $row->logs->count() }}" data-kontrak="{{ $k ? 1 : 0 }}"
                     data-customer="{{ $c->nama_customer }}" data-bw-tahun="{{ array_sum($bw) }}"
                     data-color-tahun="{{ array_sum($color) }}" data-bw-bulan="{{ $bw[$bulanIni] }}"
-                    data-color-bulan="{{ $color[$bulanIni] }}">
+                    data-color-bulan="{{ $color[$bulanIni] }}" data-sn="{{ $m->serial_number }}"
+                    data-ctr-bw-lalu-bulan="{{ $ctrBwLalu }}" data-ctr-bw-skrng-bulan="{{ $ctrBwIni }}"
+                    data-ctr-color-lalu-bulan="{{ $ctrColorLalu }}" data-ctr-color-skrng-bulan="{{ $ctrColorIni }}"
+                    data-ctr-bw-lalu-tahun="{{ $ctrBwAwalTh }}" data-ctr-bw-skrng-tahun="{{ $ctrBwAkhirTh }}"
+                    data-ctr-color-lalu-tahun="{{ $ctrColorAwalTh }}"
+                    data-ctr-color-skrng-tahun="{{ $ctrColorAkhirTh }}">
 
                     {{-- ===== HEADER: identitas singkat ===== --}}
                     <div class="mesin-head">
@@ -723,14 +774,40 @@
                                 <div class="kpi">
                                     <div class="label">Pemakaian {{ $namaBulanList[$bulanIni] }}</div>
                                     <div class="nilai">{{ $angka($bw[$bulanIni] + $color[$bulanIni]) }}
-                                        <small>lbr</small></div>
+                                        <small>lbr</small>
+                                    </div>
                                     <div class="sub">BW {{ $angka($bw[$bulanIni]) }} &nbsp;|&nbsp; Color
                                         {{ $angka($color[$bulanIni]) }}</div>
                                 </div>
                                 <div class="kpi">
+                                    <div class="label">Counter {{ $namaBulanList[$bulanIni] }} (Skrng &minus; Lalu =
+                                        Hasil)
+                                    </div>
+                                    <div class="sub" style="white-space:nowrap;">BW:
+                                        {{ $fmtCtr($ctrBwIni) }} &minus; {{ $fmtCtr($ctrBwLalu) }} =
+                                        <b>{{ $angka($bw[$bulanIni]) }}</b>
+                                        @if ($janggalBw)
+                                            <b class="warn"
+                                                title="Counter turun / lonjakan melebihi batas, selisih dianggap 0">*</b>
+                                        @endif
+                                    </div>
+                                    <div class="sub" style="white-space:nowrap;">Color:
+                                        {{ $fmtCtr($ctrColorIni) }} &minus; {{ $fmtCtr($ctrColorLalu) }} =
+                                        <b>{{ $angka($color[$bulanIni]) }}</b>
+                                        @if ($janggalColor)
+                                            <b class="warn"
+                                                title="Counter turun / lonjakan melebihi batas, selisih dianggap 0">*</b>
+                                        @endif
+                                    </div>
+                                    @if ($janggalBw || $janggalColor)
+                                        <div class="sub warn">* counter turun / lonjakan, dihitung 0</div>
+                                    @endif
+                                </div>
+                                <div class="kpi">
                                     <div class="label">Total {{ $year }}</div>
                                     <div class="nilai">{{ $angka(array_sum($bw) + array_sum($color)) }}
-                                        <small>lbr</small></div>
+                                        <small>lbr</small>
+                                    </div>
                                     <div class="sub">BW {{ $angka(array_sum($bw)) }} &nbsp;|&nbsp; Color
                                         {{ $angka(array_sum($color)) }}</div>
                                 </div>
@@ -861,6 +938,7 @@
             const kosong = document.getElementById('sum-kosong');
             const sumPer = document.getElementById('sum-periode');
             const sumTot = document.getElementById('sum-total');
+            const sumKet = document.getElementById('sum-ket');
 
             const labelPeriode = {
                 tahun: 'Setahun {{ $year }}',
@@ -870,6 +948,46 @@
             const fmt = function(n) {
                 return Number(n).toLocaleString('id-ID');
             };
+
+            const fmtC = function(n) {
+                return n ? fmt(n) : '-';
+            };
+
+            // "BW  128.950 - 125.400 = 3.550"  (* jika selisih counter tidak sama dengan hasil)
+            function buatRumus(label, skrng, lalu, hasil) {
+                const el = document.createElement('div');
+                el.className = 'rumus';
+
+                const lb = document.createElement('span');
+                lb.className = 'lbl';
+                lb.textContent = label;
+                el.appendChild(lb);
+
+                // mesin tidak punya counter jenis ini (mis. mesin BW tanpa color)
+                if (!skrng && !lalu) {
+                    const kosong = document.createElement('span');
+                    kosong.style.color = '#999';
+                    kosong.textContent = 'tidak ada counter';
+                    el.appendChild(kosong);
+                    return el;
+                }
+
+                const hs = document.createElement('b');
+                hs.textContent = fmt(hasil);
+
+                el.appendChild(document.createTextNode(fmtC(skrng) + ' \u2212 ' + fmtC(lalu) + ' = '));
+                el.appendChild(hs);
+
+                if (skrng && lalu && (skrng - lalu) !== hasil) {
+                    const w = document.createElement('b');
+                    w.className = 'warn';
+                    w.textContent = ' *';
+                    w.title = 'Counter turun / lonjakan melebihi batas, selisih dianggap 0';
+                    el.appendChild(w);
+                }
+
+                return el;
+            }
 
             function buatBaris(no, item, maks) {
                 const baris = document.createElement('div');
@@ -881,8 +999,8 @@
 
                 const elNama = document.createElement('div');
                 elNama.className = 'rank-nama';
-                elNama.textContent = item.nama;
-                elNama.title = item.nama;
+                elNama.textContent = item.nama + ' \u00b7 ' + item.cust;
+                elNama.title = item.nama + ' - ' + item.cust;
 
                 const track = document.createElement('div');
                 track.className = 'rank-track';
@@ -901,11 +1019,11 @@
                 const elVal = document.createElement('div');
                 elVal.className = 'rank-val';
                 const total = document.createElement('b');
+                total.className = 'tot';
                 total.textContent = fmt(item.bw + item.color);
-                const rinci = document.createElement('small');
-                rinci.textContent = '  (BW ' + fmt(item.bw) + ' / C ' + fmt(item.color) + ')';
                 elVal.appendChild(total);
-                elVal.appendChild(rinci);
+                elVal.appendChild(buatRumus('BW', item.bwSkrng, item.bwLalu, item.bw));
+                elVal.appendChild(buatRumus('Color', item.colorSkrng, item.colorLalu, item.color));
 
                 baris.appendChild(elNo);
                 baris.appendChild(elNama);
@@ -917,21 +1035,24 @@
 
             function gambarDiagram(kartuTampil) {
                 const kunci = periode.value; // 'tahun' / 'bulan'
-                const peta = {};
+                const peta = [];
+                const sfx = kunci === 'tahun' ? 'Tahun' : 'Bulan';
 
                 kartuTampil.forEach(function(k) {
-                    const nama = k.dataset.customer || '-';
-                    if (!peta[nama]) peta[nama] = {
-                        nama: nama,
-                        bw: 0,
-                        color: 0
-                    };
-                    peta[nama].bw += Number(k.dataset['bw' + (kunci === 'tahun' ? 'Tahun' : 'Bulan')]) || 0;
-                    peta[nama].color += Number(k.dataset['color' + (kunci === 'tahun' ? 'Tahun' : 'Bulan')]) ||
-                        0;
+                    const d = k.dataset;
+                    peta.push({
+                        nama: d.sn || '-',
+                        cust: d.customer || '-',
+                        bw: Number(d['bw' + sfx]) || 0,
+                        color: Number(d['color' + sfx]) || 0,
+                        bwSkrng: Number(d['ctrBwSkrng' + sfx]) || 0,
+                        bwLalu: Number(d['ctrBwLalu' + sfx]) || 0,
+                        colorSkrng: Number(d['ctrColorSkrng' + sfx]) || 0,
+                        colorLalu: Number(d['ctrColorLalu' + sfx]) || 0
+                    });
                 });
 
-                let daftar = Object.values(peta).sort(function(a, b) {
+                let daftar = peta.sort(function(a, b) {
                     return (b.bw + b.color) - (a.bw + a.color);
                 });
 
@@ -954,9 +1075,13 @@
                     chart.appendChild(buatBaris(i + 1, item, maks));
                 });
 
+                sumKet.textContent = kunci === 'tahun' ?
+                    'Hasil = Ctr Akhir Tahun \u2212 Ctr Akhir Tahun Lalu' :
+                    'Hasil = Ctr Skrng \u2212 Ctr Lalu';
+
                 kosong.style.display = daftar.length ? 'none' : '';
                 sumPer.textContent = labelPeriode[kunci] + ' | ' + daftar.length + ' dari ' + jumlahCustomer +
-                    ' customer';
+                    ' mesin';
                 sumTot.textContent = 'Total BW ' + fmt(totalBw) + ' | Color ' + fmt(totalColor) + ' | Semua ' + fmt(
                     totalBw + totalColor);
             }
