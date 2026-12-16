@@ -12,6 +12,10 @@ use Illuminate\Http\Request;
 class RataPemakaianPartController extends Controller
 {
     // ===== PENGATURAN =====
+    // false = pemakaian hanya dari Service Log (ServiceLog + ServiceLogSparepart)
+    // true  = ikut menghitung Pemakaian Part WS dan Deployment
+    private const PAKAI_SUMBER_LAIN = false;
+
     private const REL_ITEM_WS = 'items';
     private const REL_SPAREPART_DEPLOY = 'spareparts';
     private const EXCLUDE_ROLLING = false;
@@ -87,7 +91,23 @@ class RataPemakaianPartController extends Controller
             ];
         })
             ->filter()
-            ->sortByDesc('rata')
+            ->sort(function ($a, $b) {
+                $kodeA = trim((string) ($a->no_part ?? ''));
+                $kodeB = trim((string) ($b->no_part ?? ''));
+
+                // Taruh no_part kosong di paling bawah
+                if ($kodeA === '' && $kodeB === '') {
+                    return 0;
+                }
+                if ($kodeA === '') {
+                    return 1;
+                }
+                if ($kodeB === '') {
+                    return -1;
+                }
+
+                return strnatcasecmp($kodeA, $kodeB);
+            })
             ->values();
 
         return view('cetak.rata-pemakaian-part', [
@@ -104,13 +124,9 @@ class RataPemakaianPartController extends Controller
      * Hitung 1 pack cukup berapa lembar, untuk counter BW dan Color terpisah.
      * Selisih counter antar pergantian part yang sama di mesin yang sama;
      * hasil = total lembar / total unit dari semua mesin (rata-rata berbobot).
-     *
-     * 'periode' = total lembar yang terukur dari pergantian yang jatuh
-     * di dalam periode laporan ($awal s/d $akhir).
+     * Service Log yang sudah dihapus (soft delete) tidak ikut dihitung.
      *
      * Return: [hasil, alasan]
-     *  hasil  : [sparepart_id => ['bw'|'color' => ['rata','min','maks','sampel','periode']]]
-     *  alasan : [sparepart_id => ['bw'|'color' => teks kenapa tidak bisa dihitung]]
      */
     private function hitungUmurPakai(array $ids, Carbon $awal, Carbon $akhir): array
     {
@@ -121,8 +137,10 @@ class RataPemakaianPartController extends Controller
         $kolomList = ['bw' => 'counter_bw', 'color' => 'counter_color'];
         $labelList = ['bw' => 'BW', 'color' => 'Color'];
 
+        // with/whereHas pada relasi serviceLog otomatis membuang log yang sudah dihapus
         $events = ServiceLogSparepart::query()
             ->with(['serviceLog', 'sparepart'])
+            ->whereHas('serviceLog')
             ->when($ids, fn($q) => $q->whereIn('sparepart_id', $ids))
             ->get()
             ->filter(fn($e) => $e->serviceLog
@@ -226,14 +244,14 @@ class RataPemakaianPartController extends Controller
 
     /**
      * Pemakaian unit part per bulan: sparepart_id, ym (Y-m), qty
-     * Sumber: Service Log + Pemakaian Part Workshop + Deployment.
+     * Utama: Service Log. Sumber lain hanya jika PAKAI_SUMBER_LAIN = true.
      */
     private function ambilPemakaian(Carbon $awal, Carbon $akhir, array $ids)
     {
-        $dari   = $awal->toDateString();
-        $sampai = $akhir->toDateString();
+        $dari   = $awal->copy()->startOfDay();
+        $sampai = $akhir->copy()->endOfDay();
 
-        // 1) Service Log
+        // 1) Service Log (log yang sudah dihapus otomatis tidak ikut)
         $dariService = ServiceLogSparepart::query()
             ->with('serviceLog')
             ->whereHas('serviceLog', fn($q) => $q->whereBetween('tanggal', [$dari, $sampai]))
@@ -245,6 +263,10 @@ class RataPemakaianPartController extends Controller
                 'ym'           => Carbon::parse($l->serviceLog->tanggal)->format('Y-m'),
                 'qty'          => (float) $l->jumlah,
             ]);
+
+        if (! self::PAKAI_SUMBER_LAIN) {
+            return $dariService;
+        }
 
         // 2) Pemakaian Part Workshop
         $dariWs = PartUsageHeader::query()

@@ -154,7 +154,7 @@
                 <th colspan="{{ count($bulanList) }}">Pemakaian per Bulan (unit/pack)</th>
                 <th rowspan="2">Total</th>
                 <th rowspan="2">Rata-rata<br>/ Bulan</th>
-                <th colspan="2">1 Part cukup (lembar)</th>
+                <th colspan="2">1 Pack Cukup (lembar)</th>
                 <th colspan="2">Lembar Tercetak / Bulan<br>(terukur dari counter)</th>
                 <th rowspan="2">Stok</th>
                 <th rowspan="2">Stok Cukup<br>(bulan)</th>

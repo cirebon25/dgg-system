@@ -222,7 +222,7 @@ class SparepartResource extends Resource
                     ->action(fn(array $data) => redirect()->route('part-keluar.cetak', array_filter($data))),
 
                 Tables\Actions\Action::make('rekapKeluar')
-                    ->label('Cetak Rekap Part Terpakai   Keluar')
+                    ->label('Rekap Part Terpakai')
                     ->color('danger')
                     ->icon('heroicon-o-printer')
                     ->form([
@@ -253,29 +253,24 @@ class SparepartResource extends Resource
                     ->action(fn(array $data) => redirect()->route('sparepart.report.outflow', $data)),
 
                 Tables\Actions\Action::make('cetakRealtime')
-                    ->label('Saldo Tekns&Gudang')
+                    ->label('Saldo Teknisi&Gudang')
                     ->color('warning')
                     ->icon('heroicon-o-printer')
                     ->url(fn() => route('saldo-sparepart'))
                     ->openUrlInNewTab(),
 
                 Tables\Actions\Action::make('rataPemakaian')
-                    ->label('Rata-rata Pakai part')
-                    ->color('gray')
+                    ->label('Rata-rata Part')
                     ->icon('heroicon-o-chart-bar')
                     ->form([
-                        Forms\Components\Select::make('periode')
-                            ->label('Hitung rata-rata dari')
-                            ->options([
-                                '3'  => '3 bulan terakhir',
-                                '6'  => '6 bulan terakhir',
-                                '12' => '12 bulan terakhir',
-                            ])
-                            ->default('6')
+                        Forms\Components\Select::make('tahun')
+                            ->label('Tahun')
+                            ->options(array_combine(range(date('Y'), 2024), range(date('Y'), 2024)))
+                            ->default(date('Y'))
                             ->required(),
 
                         Forms\Components\Select::make('sparepart_ids')
-                            ->label('Part (kosong = semua part)')
+                            ->label('Part (kosong = semua part yang bergerak)')
                             ->options(fn() => static::getOptionsWithAlias())
                             ->multiple()
                             ->searchable()
@@ -284,7 +279,7 @@ class SparepartResource extends Resource
                     ->action(fn(array $data) => redirect()->route('rata-pemakaian-part', array_filter($data))),
 
                 Tables\Actions\Action::make('cetakLapPartBdg')
-                    ->label('Cetak Lap Part BDG')
+                    ->label('Lap Part BDG')
                     ->color('success')
                     ->icon('heroicon-o-printer')
                     ->form([

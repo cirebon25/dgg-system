@@ -220,6 +220,7 @@ Route::get('/print/order-part/{orderPart}', [OrderPartPrintController::class, 's
     ->name('print.order-part');
 
 // RATA RATA PEMAKAIAN PART
+
 Route::get('/cetak/rata-pemakaian-part', [RataPemakaianPartController::class, 'index'])
     ->name('rata-pemakaian-part');
 
