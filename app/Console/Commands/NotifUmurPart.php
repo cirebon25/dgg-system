@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Http;
 
 class NotifUmurPart extends Command
 {
-    protected $signature = 'notif:umur-part {--dry : hanya tampilkan} {--ke= : kirim ke nomor tes} {--seri= : tes satu no seri, abaikan batas H-7}';
+    protected $signature = 'notif:umur-part {--dry : hanya tampilkan} {--hari= : batas hari untuk tes} {--teknisi= : hanya teknisi ini} {--ke= : kirim ke nomor tes} {--seri= : tes satu no seri, abaikan batas H-7}';
     protected $description = 'Notif WA ke teknisi jika part mendekati umur pakai';
 
     // !! SESUAIKAN dengan nama tabel/kolom di database
@@ -56,7 +56,7 @@ class NotifUmurPart extends Command
             $list = $list->values();
             for ($i = 1; $i < $list->count(); $i++) {
                 $selisih = $list[$i]->counter - $list[$i - 1]->counter;
-                if ($list[$i - 1]->counter > 0 && $selisih > 0) {
+                if ($list[$i - 1]->counter > 0 && $selisih >= 500) {
                     $umurMesin[$key][] = $selisih;
                     $umurSemua[$list[$i]->sparepart_id][] = $selisih;
                 }
@@ -82,6 +82,9 @@ class NotifUmurPart extends Command
 
         foreach ($grup as $key => $list) {
             $akhir = $list->last(); // pergantian terakhir
+            if (! DB::table('machines')->where('id', $akhir->machine_id)->whereNull('deleted_at')->where('status', 'like', 'rent%')->exists()) {
+                continue;
+            }
             $umur = $akhir->umur_lembar ?: collect($umurMesin[$key] ?? $umurSemua[$akhir->sparepart_id] ?? [])->median(); // manual didahulukan
 
             $log = DB::table('service_logs')
@@ -113,7 +116,7 @@ class NotifUmurPart extends Command
             $habis = Carbon::parse($baru->tgl)->startOfDay()->addDays((int) floor($sisa / $perHari));
             $selisihHari = (int) $hariIni->diffInDays($habis, false);
 
-            if (! $seri && ($selisihHari > self::HARI_SEBELUM || $selisihHari < -self::MAKS_LEWAT)) {
+            if (! $seri && ($selisihHari > (($this->option('ke') || $this->option('dry')) ? (int) ($this->option('hari') ?: self::HARI_SEBELUM) : self::HARI_SEBELUM) || $selisihHari < -self::MAKS_LEWAT)) {
                 continue;
             }
             if (! $seri && DB::table('notif_umur_parts')->where('detail_id', $akhir->id)->exists()) {
@@ -134,7 +137,7 @@ class NotifUmurPart extends Command
         }
 
         foreach ($pesan as $kunci => $item) {
-            $teknisiId = $penerima[$kunci];
+            $teknisiId = $penerima[$kunci]; if ($this->option('teknisi') && $teknisiId != $this->option('teknisi')) { continue; }
             $teks = collect($item)->groupBy(0)->map(fn ($b, $h) => $h."\n".$b->pluck(1)->implode("\n\n"))->implode("\n\n");
             $nomor = $this->option('ke') ?: DB::table('technicians')->where('id', $teknisiId)->value(self::HP);
 

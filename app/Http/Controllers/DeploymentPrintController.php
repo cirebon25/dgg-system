@@ -20,24 +20,24 @@ class DeploymentPrintController extends Controller
         $endYear = (int) $request->query('year');
         $startYear = $endYear - 4;
 
-        $deployments = Deployment::select(
-            DB::raw('YEAR(created_at) as year'),
-            DB::raw('count(*) as count')
-        )
-            ->whereBetween(DB::raw('YEAR(created_at)'), [$startYear, $endYear])
+        $data = Deployment::query()
+            ->whereYear('tanggal_instal', '>=', $startYear)
+            ->whereYear('tanggal_instal', '<=', $endYear)
             ->whereNotIn('id', function ($query) {
                 $query->select('deployment_id')->from('machine_replacements')->whereNotNull('deployment_id');
             })
-            ->groupBy(DB::raw('YEAR(created_at)'))
-            ->pluck('count', 'year')
-            ->toArray();
+            ->get(['id', 'tanggal_instal']);
 
+        // Isi 0 untuk semua bulan di tiap tahun
         $reportData = [];
         for ($year = $startYear; $year <= $endYear; $year++) {
-            $reportData[$year] = $deployments[$year] ?? 0;
+            $reportData[$year] = array_fill(1, 12, 0);
         }
 
-        // [PERBAIKAN] Menggunakan view cetak terpisah yang steril dari variabel objek Livewire $this
+        foreach ($data as $row) {
+            $reportData[$row->tanggal_instal->year][$row->tanggal_instal->month]++;
+        }
+
         return view('filament.widgets.yearly-deployment-print', [
             'reportData' => $reportData,
             'startYear'  => $startYear,

@@ -21,6 +21,7 @@ class Sparepart extends Model
         'auto_order',
         'harga_beli',
         'keterangan',
+        'umur_lembar',
     ];
 
     protected $casts = [
