@@ -99,6 +99,12 @@ class SparepartResource extends Resource
                             ->default(true)
                             ->inline(false),
 
+                        Forms\Components\TextInput::make('umur_lembar')
+                            ->label('Umur Pakai (lembar)')
+                            ->numeric()
+                            ->minValue(1)
+                            ->helperText('Kosongkan agar dihitung otomatis'),
+
                         Forms\Components\Textarea::make('keterangan')
                             ->label('Keterangan')
                             ->nullable()

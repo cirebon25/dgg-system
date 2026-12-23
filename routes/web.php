@@ -38,6 +38,8 @@ use App\Http\Controllers\ProspectLaporanController;
 use App\Http\Controllers\CetakKasMingguanController;
 use App\Http\Controllers\RekapMingguanController;
 use App\Http\Controllers\RataPemakaianPartController;
+use Illuminate\Support\Facades\Cache;
+
 
 
 /*
@@ -378,7 +380,7 @@ Route::middleware('auth')->group(function () {
 // Route::get('/cetak/absensi', AbsensiCetakController::class)
 //     ->name('cetak.absensi')
 //     ->middleware('auth');
-
+Route::get('/cetak-absensi', AbsensiCetakController::class)->name('cetak.absensi');
 /*
 |==========================================================================
 | 14. KONFIRMASI PASSWORD / PIN MODUL
@@ -445,3 +447,17 @@ Route::get('/cek-deploy/{sn}', function ($sn) {
             ->get(),
     ];
 });
+
+// Tambahkan ke routes/web.php tanda terima
+Route::get('/cetak/tanda-terima/{key}', function (string $key) {
+    $data = Cache::get("tanda-terima:$key");
+    abort_unless($data, 404, 'Data cetak sudah kedaluwarsa, buat ulang.');
+
+    return view('cetak.tanda-terima', compact('data'));
+})->middleware('auth')->name('cetak.tanda-terima');
+
+
+// spk
+Route::get('/cetak/spk/{spk}', fn(\App\Models\Spk $spk) => view('cetak.spk', compact('spk')))
+    ->middleware('auth')
+    ->name('cetak.spk');

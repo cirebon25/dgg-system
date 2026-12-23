@@ -13,6 +13,7 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
+        $schedule->command('notif:umur-part')->dailyAt('09:00');
         $schedule->command('sparepart:snapshot')
             ->monthlyOn(1, '00:00')
             ->name('snapshot-sparepart-stock')

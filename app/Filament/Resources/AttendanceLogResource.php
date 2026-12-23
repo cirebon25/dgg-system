@@ -59,6 +59,31 @@ class AttendanceLogResource extends Resource
                         ->when($data['dari'] ?? null, fn($q, $d) => $q->whereDate('scan_at', '>=', $d))
                         ->when($data['sampai'] ?? null, fn($q, $d) => $q->whereDate('scan_at', '<=', $d))),
             ])
+            ->headerActions([
+                Tables\Actions\Action::make('cetak')
+                    ->label('Cetak')
+                    ->icon('heroicon-o-printer')
+                    ->modalHeading('Cetak Laporan Rincian Harian')
+                    ->modalSubmitActionLabel('Cetak')
+                    ->form([
+                        DatePicker::make('dari')
+                            ->label('Dari')
+                            ->default(now()->startOfMonth())
+                            ->required(),
+                        DatePicker::make('sampai')
+                            ->label('Sampai')
+                            ->default(now())
+                            ->required()
+                            ->afterOrEqual('dari'),
+                    ])
+                    ->action(function (array $data, $livewire) {
+                        $url = route('cetak.rincian-harian', [   // ganti dengan nama dari route:list
+                            'dari'   => $data['dari'],
+                            'sampai' => $data['sampai'],
+                        ]);
+                        $livewire->js("window.open('{$url}', '_blank')");
+                    }),
+            ])
             ->actions([])
             ->bulkActions([]);
     }
